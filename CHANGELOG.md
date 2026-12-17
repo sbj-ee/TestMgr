@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0 - 2026-12-17
+
+### Added
+- JSON API under `/api` for projects and tests: list, get, create, update and delete, plus `PUT`/`PATCH`/`POST /api/projects/<id>/tests/<number>/status` to set pass, fail or pending (status changes record history like the UI). Tests include section, expected result, version tested and sort order.
+- Consistent JSON errors (`{"error": {"code", "message", "details"}}`) with matching HTTP status codes, request validation, and list pagination (`limit` default 50, max 200; `offset`).
+- Per-user API tokens, managed on the new **API Tokens** page (`/tokens`). Tokens are sent as `Authorization: Bearer <token>`; only a SHA-256 hash is stored and the token is shown once. Tokens can be full access or read only. Users manage their own tokens; admins can see and revoke any token.
+- The API also accepts the browser session for same-origin calls. Session-authenticated writes need the session CSRF token in the `X-CSRF-Token` header; Bearer-token requests do not.
+- Per-project test numbers (#1, #2, ...) shown in the project view and used in API URLs. Numbers are assigned on create, including duplicate, clone and CSV import. A per-project counter means numbers of deleted tests are not reused.
+- OpenAPI 3.0 spec in `openapi.json`, served at `/api/openapi.json` (no login needed).
+- README section with curl examples for the API.
+
+### Fixed
+- Startup migrations (`init_db`) are now safe when several gunicorn workers start at the same time. On the 1.2.0 deploy, two workers ran migrations together and one crashed with `sqlite3.OperationalError: duplicate column name: section`. All schema creation and migrations now run in one `BEGIN IMMEDIATE` write transaction (busy timeout 30 s), columns and tables are checked inside that transaction, and a "duplicate column name" error is treated as already applied. `PRAGMA user_version` records the schema version (3 for 1.3.0), so later starts skip migration. The new test-number backfill runs exactly once.
+
+### Changed
+- Database: `tests.test_number`, `projects.next_test_number` and the `api_tokens` table are added automatically on startup. Existing tests are numbered per project from 1 in their current display order (`sort_order`, then id).
+
 ## 1.2.0 - 2026-12-17
 
 ### Added

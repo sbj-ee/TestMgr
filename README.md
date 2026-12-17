@@ -74,7 +74,12 @@ testmgr/
   projects.py           # Project CRUD, clone/archive, import/export, bulk actions
   testcases.py          # Test case CRUD, reordering, attachments, comments
   users.py              # Admin user management and invite links
+  api.py                # JSON API under /api
+  apitokens.py          # API token generation, hashing and lookup
+  tokens.py             # API Tokens page: create, list, revoke
+openapi.json            # OpenAPI 3.0 description of the JSON API
 test_app.py             # Pytest test suite
+test_api.py             # Pytest tests for the JSON API, tokens, numbering and migrations
 requirements.txt        # Python dependencies
 templates/
   base.html             # Base layout template
@@ -101,17 +106,59 @@ tests.db                # SQLite database (auto-created)
 | `test_comments` | Discussion comments on individual tests |
 | `test_history` | Audit log of test result status changes |
 | `invites` | One-time registration invites (SHA-256 token hash, creator, expiry, used/revoked info) |
+| `api_tokens` | Per-user API tokens (SHA-256 token hash, prefix, scope, last used, revoked info) |
+
+## JSON API
+
+Version 1.3.0 adds a JSON API under `/api`. The OpenAPI 3.0 description is in `openapi.json` and is served at `/api/openapi.json`.
+
+**Authentication.** Create a token on the **API Tokens** page (`/tokens`). The token is shown once; only a hash is stored. Send it as `Authorization: Bearer <token>`. Read-only tokens can use `GET` only. Users can revoke their own tokens; admins can revoke any token. The browser session also works for same-origin calls, but session-authenticated `POST`, `PATCH`, `PUT` and `DELETE` requests must send the session CSRF token in the `X-CSRF-Token` header. Bearer-token requests do not need CSRF. Any logged-in user can manage projects and tests through the API, the same as in the web UI.
+
+**Test numbers.** Each test has a number within its project, starting at 1 and shown as `#1` in the project view. API URLs use this number. The global database id is also returned as `id`. Numbers of deleted tests are not reused. On upgrade, existing tests are numbered per project in their current display order.
+
+**Errors** are JSON: `{"error": {"code": "...", "message": "..."}}`. Lists are paginated with `limit` (default 50, max 200) and `offset`.
+
+Examples (replace the host and token):
+
+```bash
+HOST=https://testmgr.example.ts.net
+TOKEN=tm_your_token_here
+
+# list projects
+curl -s -H "Authorization: Bearer $TOKEN" $HOST/api/projects
+
+# create a project
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Firmware 2.0"}' $HOST/api/projects
+
+# add a test to project 1
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"description": "Boots", "steps": "Power on", "expected_result": "LED on", "section": "Power"}' \
+  $HOST/api/projects/1/tests
+
+# get test #1 in project 1
+curl -s -H "Authorization: Bearer $TOKEN" $HOST/api/projects/1/tests/1
+
+# mark test #1 as passed
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"status": "pass"}' $HOST/api/projects/1/tests/1/status
+
+# list pending tests in a section
+curl -s -H "Authorization: Bearer $TOKEN" "$HOST/api/projects/1/tests?status=pending&section=Power"
+```
+
+The API accepts duplicate test titles; the duplicate-title warning is only shown in the web UI.
 
 ## Testing
 
-201 tests using pytest. Run the test suite with:
+251 tests using pytest. Run the test suite with:
 
 ```bash
 pip install pytest
-pytest test_app.py -v
+pytest test_app.py test_api.py -v
 ```
 
-Tests cover authentication, invite-only registration, reverse-proxy handling, projects CRUD, test cases CRUD, reordering, status filtering, attachments, comments, user management, search, dashboard, export, CSV import, bulk actions, cascading deletes, and schema migration.
+Tests cover authentication, invite-only registration, reverse-proxy handling, projects CRUD, test cases CRUD, reordering, status filtering, attachments, comments, user management, search, dashboard, export, CSV import, bulk actions, cascading deletes, schema migration, the JSON API, API tokens, per-project test numbers, and concurrent startup migrations.
 
 ## License
 

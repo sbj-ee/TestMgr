@@ -128,8 +128,8 @@ def create_app(config=None):
     os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
     _configure_logging(app, app.config["LOG_DIR"])
 
-    from . import auth, main, projects, testcases, users
-    for module in (auth, main, projects, testcases, users):
+    from . import api, auth, main, projects, testcases, tokens, users
+    for module in (auth, main, projects, testcases, users, tokens, api):
         app.register_blueprint(module.bp)
 
     # order matters: reject bad CSRF before touching the database
@@ -161,6 +161,8 @@ def create_app(config=None):
             "form-action 'self'; frame-ancestors 'none'",
         )
         return response
+
+    api.register_error_handlers(app)
 
     db.init_db(app.config["DATABASE"])
     return app

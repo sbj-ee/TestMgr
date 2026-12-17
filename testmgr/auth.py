@@ -10,6 +10,7 @@ from flask import (
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import get_db
+from . import apitokens
 from . import invites
 
 bp = Blueprint("auth", __name__)
@@ -47,6 +48,11 @@ def csrf_token():
 def csrf_protect():
     if not current_app.config.get("CSRF_ENABLED", True):
         return None
+    # API calls authenticated with a Bearer token carry no ambient cookie credentials,
+    # so they are not vulnerable to CSRF. A request that sends Authorization is never
+    # authenticated by the session (see load_user), so exempting it is safe.
+    if request.path.startswith("/api/") and apitokens.bearer_from_request(request) is not None:
+        return None
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     expected = session.get("csrf_token")
@@ -54,12 +60,34 @@ def csrf_protect():
     if not expected or not submitted or not hmac.compare_digest(expected, submitted):
         current_app.logger.warning("CSRF check failed: %s %s from %s",
                                    request.method, request.path, request.remote_addr)
+        if request.path.startswith("/api/"):
+            from flask import jsonify
+            return jsonify({"error": {
+                "code": "csrf_failed",
+                "message": "Session-authenticated API writes need the CSRF token in the X-CSRF-Token header.",
+            }}), 400
         return "Invalid or missing CSRF token. Reload the page and try again.", 400
     return None
 
 
 def load_user():
     g.user = None
+    g.api_token = None
+    g.auth_via = None
+    bearer = apitokens.bearer_from_request(request)
+    if bearer is not None:
+        # an Authorization header selects token auth; never fall back to the session
+        row = apitokens.lookup_token(get_db(), bearer) if bearer else None
+        if row is not None:
+            g.api_token = row
+            g.auth_via = "token"
+            g.user = get_db().execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+            get_db().execute(
+                "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
+                (apitokens._now(), row["token_id"]),
+            )
+            get_db().commit()
+        return
     if "user_id" in session:
         g.user = get_db().execute(
             "SELECT * FROM users WHERE id = ?", (session["user_id"],)
@@ -67,6 +95,8 @@ def load_user():
         if g.user is None:
             # user was deleted while logged in; drop the stale session
             session.clear()
+    if g.user is not None:
+        g.auth_via = "session"
 
 
 NO_INVITE_MESSAGE = (
