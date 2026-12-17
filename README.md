@@ -151,11 +151,11 @@ The API accepts duplicate test titles; the duplicate-title warning is only shown
 
 ## Testing
 
-251 tests using pytest. Run the test suite with:
+256 tests using pytest. Run the test suite with:
 
 ```bash
 pip install pytest
-pytest test_app.py test_api.py -v
+pytest -v
 ```
 
 Tests cover authentication, invite-only registration, reverse-proxy handling, projects CRUD, test cases CRUD, reordering, status filtering, attachments, comments, user management, search, dashboard, export, CSV import, bulk actions, cascading deletes, schema migration, the JSON API, API tokens, per-project test numbers, and concurrent startup migrations.
