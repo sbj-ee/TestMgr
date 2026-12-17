@@ -57,15 +57,36 @@ def non_admin_client(client):
         "confirm_password": "password123",
     })
     client.get("/logout")
-    client.post("/register", data={
-        "username": "user2",
-        "password": "password123",
-        "confirm_password": "password123",
-    })
+    register_invited(client, "user2")
     return client
 
 
 # --- Helpers ---
+
+def issue_invite(expires_at=None):
+    """Insert an invite directly (as an admin would create one) and return its raw token."""
+    from testmgr import invites
+    token, token_hash = invites.new_token()
+    conn = flask_app.get_db()
+    conn.execute(
+        "INSERT INTO invites (token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        (token_hash, "admin", invites.format_time(invites.utcnow()), expires_at),
+    )
+    conn.commit()
+    conn.close()
+    return token
+
+
+def register_invited(client, username, password="password123", token=None):
+    """Register a user after the first one, using a fresh invite."""
+    token = token or issue_invite()
+    return client.post("/register", data={
+        "username": username,
+        "password": password,
+        "confirm_password": password,
+        "token": token,
+    })
+
 
 def create_project(client, name="Test Project"):
     return client.post("/projects", data={"name": name}, follow_redirects=True)
@@ -128,6 +149,7 @@ class TestAuth:
             "username": "admin",
             "password": "other",
             "confirm_password": "other",
+            "token": issue_invite(),
         }, follow_redirects=True)
         assert b"Username already taken" in resp.data
 
@@ -626,6 +648,7 @@ class TestComments:
         # Register user2
         client.post("/register", data={
             "username": "user2", "password": "pass", "confirm_password": "pass",
+            "token": issue_invite(),
         })
         # user2 adds a comment
         client.post(f"/tests/{tid}/comments", data={"body": "user2 comment"})
@@ -655,6 +678,7 @@ class TestComments:
         client.get("/logout")
         client.post("/register", data={
             "username": "user2", "password": "pass", "confirm_password": "pass",
+            "token": issue_invite(),
         })
         resp = client.post(f"/comments/{cmt['id']}/delete")
         assert resp.status_code == 403
@@ -1492,6 +1516,7 @@ class TestSecurity:
         client.get("/logout")
         client.post("/register", data={
             "username": "victim", "password": "pw", "confirm_password": "pw",
+            "token": issue_invite(),
         })
         # admin deletes "victim" while victim is still logged in
         conn = flask_app.get_db()
@@ -1732,3 +1757,380 @@ class TestStructure:
                                 data={"file": (io.BytesIO(csv_data), "t.csv")},
                                 content_type="multipart/form-data", follow_redirects=True)
         assert b"Imported 1 test(s)." in resp.data
+
+
+
+
+# ============================================================
+# Invite-only registration
+# ============================================================
+
+import re as _re
+
+
+def _register_admin(client):
+    resp = client.post("/register", data={
+        "username": "admin", "password": "password123", "confirm_password": "password123",
+    })
+    assert resp.status_code == 302
+    return resp
+
+
+def _create_invite_via_ui(client, expires_hours="72"):
+    """Admin creates an invite on /users; return (response, raw token from the shown link)."""
+    data = {} if expires_hours is None else {"expires_hours": expires_hours}
+    resp = client.post("/users/invites", data=data)
+    m = _re.search(rb'id="invite-link" value="([^"]+)"', resp.data)
+    token = None
+    if m:
+        from urllib.parse import urlparse, parse_qs
+        token = parse_qs(urlparse(m.group(1).decode().replace("&amp;", "&")).query)["token"][0]
+    return resp, token
+
+
+def _user_count():
+    conn = flask_app.get_db()
+    n = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    conn.close()
+    return n
+
+
+def _invite_rows():
+    conn = flask_app.get_db()
+    rows = conn.execute("SELECT * FROM invites ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def _set_invite(invite_id, **cols):
+    conn = flask_app.get_db()
+    sets = ", ".join(f"{k} = ?" for k in cols)
+    conn.execute(f"UPDATE invites SET {sets} WHERE id = ?", (*cols.values(), invite_id))
+    conn.commit()
+    conn.close()
+
+
+class TestInvites:
+    def test_bootstrap_first_user_needs_no_invite_and_is_admin(self, client):
+        resp = client.get("/register")
+        assert resp.status_code == 200
+        assert b"first account" in resp.data
+        assert b">Register</a>" in client.get("/login").data
+        _register_admin(client)
+        conn = flask_app.get_db()
+        assert conn.execute("SELECT is_admin FROM users WHERE username='admin'").fetchone()[0] == 1
+        conn.close()
+
+    def test_admin_creates_invite_stores_only_hash_and_shows_link_once(self, client):
+        from testmgr import invites
+        _register_admin(client)
+        resp, token = _create_invite_via_ui(client)
+        assert resp.status_code == 200
+        assert token and len(token) >= 40
+        rows = _invite_rows()
+        assert len(rows) == 1
+        assert rows[0]["token_hash"] == invites.hash_token(token)
+        assert rows[0]["token_hash"] != token
+        assert rows[0]["created_by"] == "admin"
+        assert rows[0]["expires_at"] is not None
+        # the raw token is not shown again on later page loads
+        again = client.get("/users")
+        assert token.encode() not in again.data
+        assert b"unused" in again.data
+
+    def test_invite_token_not_written_to_log(self, client, test_app):
+        _register_admin(client)
+        _, token = _create_invite_via_ui(client)
+        client.get("/logout")
+        client.get(f"/register?token={token}")
+        log_dir = test_app.config["LOG_DIR"]
+        found = False
+        for name in os.listdir(log_dir):
+            with open(os.path.join(log_dir, name), errors="replace") as f:
+                text = f.read()
+            assert token not in text
+            found = True
+        assert found
+
+    def test_invite_without_expiry(self, client):
+        _register_admin(client)
+        resp, token = _create_invite_via_ui(client, expires_hours="")
+        assert token
+        assert _invite_rows()[0]["expires_at"] is None
+        assert b"never" in client.get("/users").data
+
+    def test_invite_bad_expiry_rejected(self, client):
+        _register_admin(client)
+        for bad in ("abc", "0", "-3", "99999", "1.5"):
+            resp, token = _create_invite_via_ui(client, expires_hours=bad)
+            assert token is None, bad
+            assert b"Expiry must be" in resp.data
+        assert _invite_rows() == []
+
+    def test_register_with_valid_invite(self, client):
+        _register_admin(client)
+        _, token = _create_invite_via_ui(client)
+        client.get("/logout")
+        page = client.get(f"/register?token={token}")
+        assert page.status_code == 200
+        assert f'name="token" value="{token}"'.encode() in page.data
+        resp = client.post("/register", data={
+            "username": "newbie", "password": "pw", "confirm_password": "pw", "token": token,
+        })
+        assert resp.status_code == 302
+        conn = flask_app.get_db()
+        user = conn.execute("SELECT * FROM users WHERE username='newbie'").fetchone()
+        conn.close()
+        assert user is not None and user["is_admin"] == 0
+        row = _invite_rows()[0]
+        assert row["used_at"] is not None and row["used_by"] == "newbie"
+
+    def test_invite_single_use_reuse_rejected(self, client):
+        _register_admin(client)
+        _, token = _create_invite_via_ui(client)
+        client.get("/logout")
+        assert register_invited(client, "first", token=token).status_code == 302
+        client.get("/logout")
+        resp = client.get(f"/register?token={token}")
+        assert resp.status_code == 403
+        assert b"already been used" in resp.data
+        resp = register_invited(client, "second", token=token)
+        assert resp.status_code == 403
+        assert _user_count() == 2
+
+    def test_register_missing_token_rejected(self, client):
+        _register_admin(client)
+        client.get("/logout")
+        resp = client.get("/register")
+        assert resp.status_code == 403
+        assert b"invitation only" in resp.data
+        assert b'name="username"' not in resp.data
+        resp = client.post("/register", data={
+            "username": "intruder", "password": "pw", "confirm_password": "pw",
+        })
+        assert resp.status_code == 403
+        assert _user_count() == 1
+
+    def test_register_invalid_token_rejected(self, client):
+        _register_admin(client)
+        _create_invite_via_ui(client)
+        client.get("/logout")
+        for bad in ("not-a-real-token", "x" * 500):
+            assert client.get(f"/register?token={bad}").status_code == 403
+            resp = register_invited(client, "intruder", token=bad)
+            assert resp.status_code == 403
+            assert b"not valid" in resp.data
+        assert _user_count() == 1
+        assert _invite_rows()[0]["used_at"] is None
+
+    def test_register_expired_invite_rejected(self, client):
+        _register_admin(client)
+        token = issue_invite(expires_at="2000-01-01 00:00:00")
+        client.get("/logout")
+        resp = client.get(f"/register?token={token}")
+        assert resp.status_code == 403
+        assert b"expired" in resp.data
+        assert register_invited(client, "late", token=token).status_code == 403
+        assert _user_count() == 1
+        client.post("/login", data={"username": "admin", "password": "password123"})
+        assert b"expired" in client.get("/users").data
+
+    def test_register_revoked_invite_rejected(self, client):
+        _register_admin(client)
+        _, token = _create_invite_via_ui(client)
+        invite_id = _invite_rows()[0]["id"]
+        resp = client.post(f"/users/invites/{invite_id}/revoke", follow_redirects=True)
+        assert b"Invite revoked" in resp.data
+        row = _invite_rows()[0]
+        assert row["revoked_at"] is not None and row["revoked_by"] == "admin"
+        assert b"revoked" in client.get("/users").data
+        client.get("/logout")
+        resp = register_invited(client, "revokeduser", token=token)
+        assert resp.status_code == 403
+        assert b"revoked" in resp.data
+        assert _user_count() == 1
+
+    def test_revoke_used_invite_refused_and_unknown_404(self, client):
+        _register_admin(client)
+        _, token = _create_invite_via_ui(client)
+        invite_id = _invite_rows()[0]["id"]
+        client.get("/logout")
+        register_invited(client, "u", token=token)
+        client.get("/logout")
+        client.post("/login", data={"username": "admin", "password": "password123"})
+        resp = client.post(f"/users/invites/{invite_id}/revoke", follow_redirects=True)
+        assert b"already been used" in resp.data
+        assert _invite_rows()[0]["revoked_at"] is None
+        assert client.post("/users/invites/9999/revoke").status_code == 404
+
+    def test_failed_registration_does_not_consume_invite(self, client):
+        _register_admin(client)
+        token = issue_invite()
+        client.get("/logout")
+        resp = client.post("/register", data={
+            "username": "admin", "password": "pw", "confirm_password": "pw", "token": token,
+        })
+        assert b"Username already taken" in resp.data
+        assert f'name="token" value="{token}"'.encode() in resp.data
+        resp = client.post("/register", data={
+            "username": "zz", "password": "a", "confirm_password": "b", "token": token,
+        })
+        assert b"Passwords do not match" in resp.data
+        assert _invite_rows()[0]["used_at"] is None
+        assert register_invited(client, "zz", token=token).status_code == 302
+
+    def test_invite_list_shows_who_used(self, client):
+        _register_admin(client)
+        token = issue_invite()
+        client.get("/logout")
+        register_invited(client, "listed", token=token)
+        client.get("/logout")
+        client.post("/login", data={"username": "admin", "password": "password123"})
+        page = client.get("/users").data
+        assert b"listed" in page
+
+    def test_non_admin_blocked_from_invite_routes(self, non_admin_client):
+        before = len(_invite_rows())
+        assert non_admin_client.get("/users").status_code == 403
+        assert non_admin_client.post("/users/invites", data={"expires_hours": "5"}).status_code == 403
+        assert non_admin_client.post("/users/invites/1/revoke").status_code == 403
+        assert len(_invite_rows()) == before
+
+    def test_anonymous_redirected_from_invite_routes(self, client):
+        _register_admin(client)
+        client.get("/logout")
+        resp = client.post("/users/invites", data={})
+        assert resp.status_code == 302 and "/login" in resp.headers["Location"]
+        assert _invite_rows() == []
+
+    def test_invite_routes_require_csrf(self, client, test_app):
+        _register_admin(client)
+        test_app.config["CSRF_ENABLED"] = True
+        assert client.post("/users/invites", data={}).status_code == 400
+        assert _invite_rows() == []
+        token = _csrf_token_from(client.get("/users"))
+        resp = client.post("/users/invites", data={"csrf_token": token})
+        assert resp.status_code == 200
+        invite_id = _invite_rows()[0]["id"]
+        assert client.post(f"/users/invites/{invite_id}/revoke", data={}).status_code == 400
+        assert _invite_rows()[0]["revoked_at"] is None
+
+    def test_login_hides_register_link_without_token(self, client):
+        _register_admin(client)
+        client.get("/logout")
+        page = client.get("/login").data
+        assert b">Register</a>" not in page
+        assert b">Register</a>" not in client.get("/login?token=bogus").data
+
+    def test_login_shows_register_link_with_valid_token(self, client):
+        _register_admin(client)
+        token = issue_invite()
+        client.get("/logout")
+        page = client.get(f"/login?token={token}").data
+        assert b">Register</a>" in page
+        assert f"/register?token={token}".encode() in page
+
+    def test_migration_adds_invites_table_and_keeps_users(self, tmp_path):
+        db_path = str(tmp_path / "old.db")
+        conn = sqlite3.connect(db_path)
+        conn.execute("""CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+            is_admin INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("INSERT INTO users (username, password_hash, is_admin) VALUES ('old', 'h', 1)")
+        conn.commit()
+        conn.close()
+        init_db(db_path)
+        init_db(db_path)  # idempotent
+        conn = sqlite3.connect(db_path)
+        assert conn.execute("SELECT username, is_admin FROM users").fetchall() == [("old", 1)]
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(invites)").fetchall()]
+        conn.close()
+        assert "token_hash" in cols and "revoked_at" in cols
+
+
+# ============================================================
+# Reverse proxy (ProxyFix) and Secure session cookie
+# ============================================================
+
+def _make_app(tmp_path, monkeypatch, **env):
+    from testmgr import create_app
+    for k in ("TRUST_PROXY", "SESSION_COOKIE_SECURE", "PREFERRED_URL_SCHEME"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    return create_app({
+        "DATABASE": str(tmp_path / "proxy.db"),
+        "UPLOAD_DIR": str(tmp_path / "up"),
+        "LOG_DIR": str(tmp_path / "logs"),
+        "CSRF_ENABLED": False,
+    })
+
+
+def _session_cookie(resp):
+    cookies = [c for c in resp.headers.getlist("Set-Cookie") if c.startswith("session=")]
+    assert cookies, "expected a session cookie"
+    return cookies[0]
+
+
+class TestProxyAndSecureCookie:
+    def test_proxyfix_off_by_default_ignores_forwarded_headers(self, tmp_path, monkeypatch):
+        app = _make_app(tmp_path, monkeypatch)
+        c = app.test_client()
+        lan = "http://lan-host.example:5022"
+        c.post("/register", data={"username": "admin", "password": "pw", "confirm_password": "pw"},
+               base_url=lan)
+        resp = c.post("/users/invites", data={}, headers={"X-Forwarded-Proto": "https"},
+                      base_url=lan)
+        assert resp.status_code == 200
+        m = _re.search(rb'id="invite-link" value="([^"]+)"', resp.data)
+        assert m.group(1).startswith(b"http://lan-host.example:5022/register?token=")
+
+    def test_http_request_session_cookie_not_secure(self, tmp_path, monkeypatch):
+        app = _make_app(tmp_path, monkeypatch, TRUST_PROXY="1")
+        c = app.test_client()
+        resp = c.post("/register", data={"username": "admin", "password": "pw", "confirm_password": "pw"},
+                      base_url="http://lan-host.example:5022")
+        assert resp.status_code == 302
+        assert "Secure" not in _session_cookie(resp)
+        # and LAN HTTP login still works: the cookie is sent back and the session sticks
+        c.get("/logout")
+        resp = c.post("/login", data={"username": "admin", "password": "pw"},
+                      base_url="http://lan-host.example:5022")
+        assert resp.status_code == 302
+        assert "Secure" not in _session_cookie(resp)
+        assert c.get("/", base_url="http://lan-host.example:5022").status_code == 200
+
+    def test_forwarded_https_sets_secure_cookie_and_https_links(self, tmp_path, monkeypatch):
+        app = _make_app(tmp_path, monkeypatch, TRUST_PROXY="1")
+        c = app.test_client()
+        fwd = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "testmgr.example.ts.net"}
+        resp = c.post("/register", data={"username": "admin", "password": "pw", "confirm_password": "pw"},
+                      headers=fwd, base_url="http://127.0.0.1:5022")
+        assert resp.status_code == 302
+        assert "Secure" in _session_cookie(resp)
+        resp = c.post("/users/invites", data={}, headers=fwd, base_url="http://127.0.0.1:5022")
+        m = _re.search(rb'id="invite-link" value="([^"]+)"', resp.data)
+        assert m.group(1).startswith(b"https://testmgr.example.ts.net/register?token=")
+
+    def test_forwarded_for_sets_logged_client_ip(self, tmp_path, monkeypatch):
+        app = _make_app(tmp_path, monkeypatch, TRUST_PROXY="1")
+        c = app.test_client()
+        c.get("/login", headers={"X-Forwarded-For": "192.0.2.10"})
+        text = ""
+        for name in os.listdir(tmp_path / "logs"):
+            text += (tmp_path / "logs" / name).read_text()
+        assert "192.0.2.10" in text
+
+    def test_cookie_secure_env_override_on(self, tmp_path, monkeypatch):
+        app = _make_app(tmp_path, monkeypatch, SESSION_COOKIE_SECURE="1")
+        c = app.test_client()
+        resp = c.post("/register", data={"username": "admin", "password": "pw", "confirm_password": "pw"},
+                      base_url="http://lan-host.example:5022")
+        assert "Secure" in _session_cookie(resp)
+
+    def test_cookie_secure_env_override_off(self, tmp_path, monkeypatch):
+        app = _make_app(tmp_path, monkeypatch, TRUST_PROXY="1", SESSION_COOKIE_SECURE="off")
+        c = app.test_client()
+        resp = c.post("/register", data={"username": "admin", "password": "pw", "confirm_password": "pw"},
+                      headers={"X-Forwarded-Proto": "https"}, base_url="http://127.0.0.1:5022")
+        assert "Secure" not in _session_cookie(resp)

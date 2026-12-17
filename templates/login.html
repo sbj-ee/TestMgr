@@ -15,8 +15,10 @@
 
         <button type="submit" class="btn btn-primary" style="width:100%;">Login</button>
     </form>
+    {% if show_register %}
     <div class="auth-link">
-        Don't have an account? <a href="{{ url_for('auth.register') }}">Register</a>
+        Don't have an account? <a href="{{ url_for('auth.register', token=invite_token) if invite_token else url_for('auth.register') }}">Register</a>
     </div>
+    {% endif %}
 </div>
 {% endblock %}

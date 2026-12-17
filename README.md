@@ -9,8 +9,8 @@ A Flask web application for managing test cases across projects. Track test desc
 - **Test Assignment**: Assign tests to specific users, filter by "Assigned to Me"
 - **Comments**: Discussion thread per test, with delete for authors and admins
 - **File Attachments**: Upload and manage files attached to individual tests
-- **User Authentication**: Login/register with hashed passwords, session-based auth
-- **Admin User Management**: Add users, reset passwords, toggle admin roles, delete users
+- **User Authentication**: Login with hashed passwords, session-based auth; registration is by admin invite (the first account on a fresh install registers freely and becomes admin)
+- **Admin User Management**: Add users, reset passwords, toggle admin roles, delete users, issue and revoke one-time invite links
 - **Test Reordering**: Move tests up/down within a project
 - **Status Filtering**: Filter tests by All, Passed, Failed, Pending, or Assigned to Me
 - **Global Search**: Search across all test descriptions, steps, output, and notes
@@ -49,7 +49,7 @@ export SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
 
 The SQLite database and uploads directory are created automatically.
 
-The first user to register is automatically granted admin privileges.
+The first user to register is automatically granted admin privileges. After that, registration is **invite-only** (see below).
 
 All POST forms are protected by a per-session CSRF token, and attachments are always served as downloads.
 
@@ -61,10 +61,11 @@ testmgr/
   __init__.py           # App factory: config, secret key, logging, CSRF, blueprints
   db.py                 # Per-request connections, schema + migrations, shared query helpers
   auth.py               # Login/register/logout, CSRF, login/admin decorators
+  invites.py            # Invite tokens: generation, hashing, validity and status
   main.py               # Project index, dashboard, global search
   projects.py           # Project CRUD, clone/archive, import/export, bulk actions
   testcases.py          # Test case CRUD, reordering, attachments, comments
-  users.py              # Admin user management
+  users.py              # Admin user management and invite links
 test_app.py             # Pytest test suite
 requirements.txt        # Python dependencies
 templates/
@@ -91,18 +92,70 @@ tests.db                # SQLite database (auto-created)
 | `attachments` | File attachments linked to tests |
 | `test_comments` | Discussion comments on individual tests |
 | `test_history` | Audit log of test result status changes |
+| `invites` | One-time registration invites (SHA-256 token hash, creator, expiry, used/revoked info) |
 
 ## Testing
 
-109 tests with 99% code coverage using pytest. Run the test suite with:
+165 tests using pytest. Run the test suite with:
 
 ```bash
 pip install pytest
 pytest test_app.py -v
 ```
 
-Tests cover authentication, projects CRUD, test cases CRUD, reordering, status filtering, attachments, comments, user management, search, dashboard, export, CSV import, bulk actions, cascading deletes, and schema migration.
+Tests cover authentication, invite-only registration, reverse-proxy handling, projects CRUD, test cases CRUD, reordering, status filtering, attachments, comments, user management, search, dashboard, export, CSV import, bulk actions, cascading deletes, and schema migration.
 
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## Invite-Only Registration
+
+Once at least one account exists, `/register` only works with a valid invite link.
+
+**Issuing an invite (admins):**
+
+1. Open **Manage Users** (`/users`) and scroll to **Invites**.
+2. Optionally set **Expires after (hours)** (default 72; leave blank for no expiry).
+3. Click **Create Invite Link**. The full link is shown **once**; copy it and send it to the new user. Only a SHA-256 hash of the token is stored, so a lost link cannot be recovered: revoke it and create a new one.
+4. The invite list shows each invite's status (unused, used, expired, revoked), who created it, when, and who used it. **Revoke** disables an unused invite.
+
+Each invite works once. The invite is marked used in the same database transaction that creates the account, so it cannot be used twice. Requests to `/register` without a valid, unused, unexpired, unrevoked token get a clear error and no account is created. The **Register** link on `/login` is hidden unless the login page was opened with a usable invite token.
+
+Admins can still create accounts directly with **Add User** on `/users`.
+
+**First admin / lockout recovery:** on a fresh install (no users), `/register` stays open and the first account becomes admin. If every account were ever deleted, `/register` opens again the same way. Admins can also be managed directly in the SQLite database if needed.
+
+**Upgrade:** the `invites` table is created automatically on startup (`CREATE TABLE IF NOT EXISTS`, the same in-place migration approach as earlier schema changes). Existing users and data are not changed. After the upgrade, open registration stops working; new users need an invite or must be added by an admin.
+
+## Behind a Reverse Proxy (HTTPS)
+
+The app can be served over HTTPS by a reverse proxy such as `tailscale serve`, which forwards to the local port and sets `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. Example (placeholder hostnames only):
+
+```bash
+tailscale serve --bg --https=443 http://127.0.0.1:5022
+# then https://<host>.example.ts.net/ reaches the app
+```
+
+Environment variables (set them in the systemd unit with `Environment=`; put secrets in an `EnvironmentFile=` with restricted permissions):
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `TRUST_PROXY` | off | `1` enables Werkzeug `ProxyFix` with `x_for=1, x_proto=1, x_host=1` (exactly one proxy hop). The app then uses the proxy's `X-Forwarded-*` headers for the client IP, the scheme and the host. |
+| `SESSION_COOKIE_SECURE` | `auto` | `auto`: the session cookie gets the `Secure` flag only when that request arrived over HTTPS (after ProxyFix), so plain HTTP on the LAN keeps working. `1`/`on`: always `Secure`. `0`/`off`: never `Secure`. |
+| `PREFERRED_URL_SCHEME` | Flask default (`http`) | Scheme for URLs built outside a request. Not needed for invite links, which are built during the admin's request. |
+
+Example systemd user unit snippet:
+
+```ini
+[Service]
+Environment=TRUST_PROXY=1
+# SESSION_COOKIE_SECURE left unset (auto): Secure on HTTPS, not on LAN HTTP
+ExecStart=/path/to/venv/bin/gunicorn -b 0.0.0.0:5022 -w 2 app:app
+```
+
+With `TRUST_PROXY=1`, an admin who creates an invite while using the HTTPS URL gets an `https://<host>.example.ts.net/register?token=...` link; an admin using the plain HTTP LAN address gets an `http://` link for that address.
+
+**gunicorn:** gunicorn trusts `X-Forwarded-Proto` only from peers in `forwarded_allow_ips` (default `127.0.0.1,::1`). A local proxy such as `tailscale serve` connects from localhost, so gunicorn marks those requests as HTTPS itself; ProxyFix additionally applies `X-Forwarded-Host` and `X-Forwarded-For`. Leave `forwarded_allow_ips` at its default (do not set it to `*`). ProxyFix is the component that handles the forwarded headers for host and client IP.
+
+**Forged headers:** if the app also listens on the LAN over plain HTTP (for example `0.0.0.0:5022`), a LAN client can connect directly and send its own `X-Forwarded-*` headers, and ProxyFix will believe them. That can change the scheme and host in URLs generated for that client's own requests (for example an invite link that client creates), make that client's session cookie `Secure` (breaking its own HTTP login until the header is dropped), and put a forged client IP in the app log. It does not bypass login, CSRF or admin checks. On a trusted LAN this is low risk. To avoid it entirely, bind gunicorn to `127.0.0.1:5022` so only the local proxy can reach it (this ends plain-HTTP LAN access).
