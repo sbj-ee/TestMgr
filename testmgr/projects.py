@@ -14,7 +14,7 @@ from werkzeug.utils import secure_filename
 
 from .auth import login_required
 from .db import (
-    STATUS_LABELS, children_by_test, get_db, get_project_or_404, remove_attachment_files,
+    STATUS_LABELS, allocate_test_number, children_by_test, get_db, get_project_or_404, remove_attachment_files,
 )
 
 bp = Blueprint("projects", __name__)
@@ -171,11 +171,12 @@ def clone_project(project_id):
     for test in tests:
         cursor = conn.execute(
             "INSERT INTO tests (project_id, description, steps, passed, output, notes, created_by, executed_by, sort_order, "
-            "section, expected_result, version_tested) "
-            "VALUES (?, ?, ?, NULL, '', ?, ?, '', ?, ?, ?, ?)",
+            "section, expected_result, version_tested, test_number) "
+            "VALUES (?, ?, ?, NULL, '', ?, ?, '', ?, ?, ?, ?, ?)",
             (new_project_id, test["description"], test["steps"], test["notes"],
              g.user["username"], test["sort_order"],
-             test["section"], test["expected_result"], test["version_tested"]),
+             test["section"], test["expected_result"], test["version_tested"],
+             allocate_test_number(conn, new_project_id)),
         )
         new_test_id = cursor.lastrowid
         for att in attachments[test["id"]]:
@@ -435,12 +436,12 @@ def import_tests(project_id):
         max_order += 1
         conn.execute(
             "INSERT INTO tests (project_id, description, steps, passed, output, notes, created_by, sort_order, "
-            "section, expected_result, version_tested) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "section, expected_result, version_tested, test_number) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (project_id, description, steps, passed, norm.get("output", ""),
              norm.get("notes", ""), g.user["username"], max_order,
              norm.get("section", ""), norm.get("expected result", ""),
-             norm.get("version tested", "")),
+             norm.get("version tested", ""), allocate_test_number(conn, project_id)),
         )
         imported += 1
     conn.commit()

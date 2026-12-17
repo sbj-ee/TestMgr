@@ -129,6 +129,7 @@
                 {% else %}
                     <span class="badge badge-pending">Pending</span>
                 {% endif %}
+                <span class="test-number" title="Test number {{ test['test_number'] }} in this project">#{{ test['test_number'] }}</span>
                 <span class="desc-preview">{{ test['description'] }}</span>
                 {% if test['section'] %}<span class="badge badge-section">{{ test['section'] }}</span>{% endif %}
                 {% if test['assigned_to'] %}<span class="meta-preview">{{ test['assigned_to'] }}</span>{% endif %}

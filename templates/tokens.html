@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}API Tokens - Test Repository{% endblock %}
+{% block content %}
+<h2>API Tokens</h2>
+<p style="font-size: 0.9rem; color: var(--muted);">Use a token to call the <a href="{{ url_for('api.openapi_spec') }}">JSON API</a> with <code>Authorization: Bearer &lt;token&gt;</code>. A read-only token can only read. Times are shown in {{ timezone_label() }}.</p>
+
+{% if new_token %}
+<div class="card" id="new-token">
+    <h3>New token "{{ new_token_name }}"</h3>
+    <p style="font-size: 0.9rem;">Copy this token now. Only a hash is stored, so it <strong>cannot be shown again</strong>. If it is lost, revoke it and create a new one.</p>
+    <input type="text" value="{{ new_token }}" readonly data-select-on-click style="width: 100%; font-family: monospace;">
+</div>
+{% endif %}
+
+<div class="card">
+    <h3>Create Token</h3>
+    {% if error %}<div class="error-msg">{{ error }}</div>{% endif %}
+    <form method="POST" action="{{ url_for('tokens.create_token') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field-label" for="token-name">Name</label>
+        <input type="text" id="token-name" name="name" placeholder="e.g. CI script" maxlength="100" required>
+        <label class="field-label" for="token-scope">Scope</label>
+        <select id="token-scope" name="scope" style="padding: 6px 10px; margin-bottom: 12px;">
+            <option value="full">Full access (read and write)</option>
+            <option value="read">Read only</option>
+        </select><br>
+        <button type="submit" class="btn btn-primary">Create Token</button>
+    </form>
+</div>
+
+<h3>Your Tokens</h3>
+{% if tokens %}
+<table class="user-table">
+    <thead><tr><th>Name</th><th>Token</th><th>Scope</th><th>Created</th><th>Last used</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for t in tokens %}
+        <tr>
+            <td>{{ t['name'] }}</td>
+            <td><code>{{ t['prefix'] }}&hellip;</code></td>
+            <td>{{ 'read only' if t['scope'] == 'read' else 'full' }}</td>
+            <td style="font-size: 0.85rem;">{{ t['created_at']|localtime }}</td>
+            <td style="font-size: 0.85rem;">{{ t['last_used_at']|localtime if t['last_used_at'] else 'never' }}</td>
+            <td>{% if t['revoked_at'] %}<span class="badge badge-fail">revoked</span>{% else %}<span class="badge badge-pass">active</span>{% endif %}</td>
+            <td>
+                {% if not t['revoked_at'] %}
+                <form method="POST" action="{{ url_for('tokens.revoke_token', token_id=t['id']) }}" class="inline-form" data-confirm="Revoke this token? Apps using it will stop working."><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
+                </form>
+                {% else %}&mdash;{% endif %}
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p style="font-size: 0.9rem; color: var(--muted);">You have no API tokens.</p>
+{% endif %}
+
+{% if g.user['is_admin'] %}
+<h3 style="margin-top: 28px;">All Users' Tokens (admin)</h3>
+{% if all_tokens %}
+<table class="user-table">
+    <thead><tr><th>User</th><th>Name</th><th>Token</th><th>Scope</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for t in all_tokens %}
+        <tr>
+            <td>{{ t['username'] }}</td>
+            <td>{{ t['name'] }}</td>
+            <td><code>{{ t['prefix'] }}&hellip;</code></td>
+            <td>{{ 'read only' if t['scope'] == 'read' else 'full' }}</td>
+            <td style="font-size: 0.85rem;">{{ t['created_at']|localtime }}</td>
+            <td>{% if t['revoked_at'] %}revoked{% if t['revoked_by'] %} by {{ t['revoked_by'] }}{% endif %}{% else %}active{% endif %}</td>
+            <td>
+                {% if not t['revoked_at'] %}
+                <form method="POST" action="{{ url_for('tokens.revoke_token', token_id=t['id']) }}" class="inline-form" data-confirm="Revoke this token?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
+                </form>
+                {% else %}&mdash;{% endif %}
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p style="font-size: 0.9rem; color: var(--muted);">No API tokens yet.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

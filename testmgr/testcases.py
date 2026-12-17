@@ -10,6 +10,7 @@ from flask import (
 
 from .auth import login_required
 from .db import (
+    allocate_test_number,
     STATUS_LABELS, fetch_or_404, get_db, get_project_or_404, get_test_or_404,
     remove_attachment_files,
 )
@@ -81,9 +82,9 @@ def create_test(project_id):
     conn = get_db()
     conn.execute(
         "INSERT INTO tests (project_id, description, steps, section, expected_result, version_tested, "
-        "created_by, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "created_by, sort_order, test_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (project_id, description, steps, section, expected_result, version_tested,
-         g.user["username"], _next_sort_order(project_id)),
+         g.user["username"], _next_sort_order(project_id), allocate_test_number(conn, project_id)),
     )
     conn.commit()
     current_app.logger.info("Test created: '%s' in project %s by %s",
@@ -184,11 +185,12 @@ def duplicate_test(test_id):
     conn = get_db()
     conn.execute(
         "INSERT INTO tests (project_id, description, steps, passed, output, notes, assigned_to, created_by, sort_order, "
-        "section, expected_result, version_tested) "
-        "VALUES (?, ?, ?, NULL, '', ?, '', ?, ?, ?, ?, ?)",
+        "section, expected_result, version_tested, test_number) "
+        "VALUES (?, ?, ?, NULL, '', ?, '', ?, ?, ?, ?, ?, ?)",
         (test["project_id"], test["description"] + " (Copy)", test["steps"], test["notes"],
          g.user["username"], _next_sort_order(test["project_id"]),
-         test["section"], test["expected_result"], test["version_tested"]),
+         test["section"], test["expected_result"], test["version_tested"],
+         allocate_test_number(conn, test["project_id"])),
     )
     conn.commit()
     current_app.logger.info("Test duplicated: id=%s by %s", test_id, g.user["username"])
