@@ -2,10 +2,15 @@
 
 A Flask web application for managing test cases across projects. Track test descriptions, steps, results, output, and attachments with full user authentication and audit history.
 
+![Project list with progress bars and the Archived projects link](docs/screenshots/home.png)
+
 ## Features
 
-- **Projects**: Create, rename, clone, archive/unarchive, and delete test projects with progress bars
+- **Projects**: Create, rename, clone, archive/unarchive, and delete test projects with progress bars. Archived projects are listed on a separate **Archived projects** page (`/archived`), linked from the project list. Delete is shown in its own row, apart from Rename, Clone and Archive
 - **Test Cases**: Each test includes description, steps, expected result, version tested, section, pass/fail/pending status, output, notes, and duplicate
+- **Per-Project Test Numbers**: Each test has a number within its project (`#1`, `#2`, ...), shown in the project view and used in JSON API URLs. Numbers of deleted tests are not reused
+- **Sections**: An optional section on each test. The project view groups tests under section headings and has a section filter
+- **Duplicate-Title Warning**: Adding or editing a test whose title already exists in the same project (case-insensitive) shows a warning; nothing is saved until you confirm
 - **Test Assignment**: Assign tests to specific users, filter by "Assigned to Me"
 - **Comments**: Discussion thread per test, with delete for authors and admins
 - **File Attachments**: Upload and manage files attached to individual tests
@@ -13,7 +18,7 @@ A Flask web application for managing test cases across projects. Track test desc
 - **Admin User Management**: Add users, reset passwords, toggle admin roles, delete users, issue and revoke one-time invite links
 - **Test Reordering**: Drag tests by the handle, or move them up/down, within a project
 - **Status Filtering**: Filter tests by All, Passed, Failed, Pending, or Assigned to Me
-- **Global Search**: Search across all test descriptions, steps, output, and notes
+- **Global Search**: Search across all test descriptions, steps, output, notes, expected results, sections, and versions tested
 - **Test History**: Audit log tracking who changed test results and when
 - **Dashboard**: Cross-project stats with total pass rate, per-project summary, and recent activity
 - **Dark Mode**: Toggle between light and dark themes, persisted in browser
@@ -22,12 +27,15 @@ A Flask web application for managing test cases across projects. Track test desc
 - **Export**: Download project test results as Markdown or CSV
 - **Import**: Bulk-create tests from a CSV file (round-trip compatible with CSV export)
 - **Bulk Actions**: Select multiple tests to mark pass/fail/pending, assign, or delete at once
+- **JSON API**: Projects and tests over `/api`, authenticated with per-user API tokens (see [JSON API](#json-api))
+- **Version Display**: The app version from the `VERSION` file is shown under the "Test Repository" heading on every page
+- **Time Zone Labels**: Stored UTC timestamps are shown in `DISPLAY_TIMEZONE` with the zone abbreviation
 - **Logging**: Request and application event logging with rotating log files
 
 ## Requirements
 
 - Python 3
-- Flask (`pip install flask`)
+- Flask and gunicorn (see `requirements.txt`)
 
 ## Quick Start
 
@@ -37,8 +45,8 @@ pip install -r requirements.txt
 # Development (set FLASK_DEBUG=1 for auto-reload and the debugger -- never on a shared network)
 python3 app.py
 
-# Production
-gunicorn -b 0.0.0.0:5021 -w 2 app:app
+# Production (the development server above uses port 5021; the deployment uses 5022)
+gunicorn -b 0.0.0.0:5022 -w 2 app:app
 ```
 
 If `SECRET_KEY` is not set, a random key is generated on first run and saved to `.secret_key` (mode 600, gitignored). To manage the key yourself, set the environment variable:
@@ -53,6 +61,24 @@ The first user to register is automatically granted admin privileges. After that
 
 All POST forms are protected by a per-session CSRF token, and attachments are always served as downloads.
 
+## Using the App
+
+**Sections.** Give a test an optional section when adding or editing it. The project view groups tests under section headings, and the **Section** filter shows one section at a time (including tests with no section).
+
+![Project view with tests grouped by section and numbered #1, #2, ...](docs/screenshots/project.png)
+
+**Reordering.** Drag a test by the handle at the left of its row to reorder it. The new order is saved through `POST /projects/<id>/tests/reorder` (CSRF protected, login required). **Move Up** / **Move Down** do the same without dragging.
+
+**Expected Result and Version Tested.** Each test can record the expected result and the version it was tested against. Both appear in the add and edit forms, Markdown/CSV export, CSV import, duplicate and project clone.
+
+**Duplicate-title warning.** If you add or edit a test with a title that already exists in the same project (ignoring case), the app shows a warning and saves nothing until you tick **Add it anyway** / **Save anyway**.
+
+![Duplicate-title warning when adding a test](docs/screenshots/duplicate-warning.png)
+
+**Archived projects.** Archiving a project moves it off the main project list. The **Archived projects (N)** link on the project list opens `/archived`, where archived projects can be unarchived, renamed, cloned or deleted.
+
+![Archived projects page](docs/screenshots/archived.png)
+
 ## Display Time Zone
 
 Timestamps are stored in UTC. Pages show them converted to `DISPLAY_TIMEZONE` (default `America/Chicago`) with the zone abbreviation, for example `2026-12-17 08:30 CST`. Set `DISPLAY_TIMEZONE` to any IANA zone name (for example `UTC`) to change this; an unknown name falls back to UTC. Markdown and CSV exports keep UTC and label it.
@@ -60,6 +86,10 @@ Timestamps are stored in UTC. Pages show them converted to `DISPLAY_TIMEZONE` (d
 ## Security Headers
 
 Every response includes `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and a `Content-Security-Policy` with `script-src 'self'`. All JavaScript is served from `static/`; there are no inline scripts or inline event handlers and no external CDN. Inline `style="..."` attributes remain, so `style-src` allows `'unsafe-inline'`. Logout is a POST form with a CSRF token.
+
+## Database Migrations
+
+Tables and new columns are created automatically on startup (`init_db`). Startup migrations are safe when several gunicorn workers start at the same time: all schema work runs in one `BEGIN IMMEDIATE` write transaction (busy timeout 30 s), columns are checked inside that transaction, and a "duplicate column name" error is treated as already applied. `PRAGMA user_version` records the schema version, so workers that start later skip migration. When 1.3.0 first started, existing tests were numbered per project in their display order.
 
 ## Project Structure
 
@@ -80,6 +110,8 @@ testmgr/
 openapi.json            # OpenAPI 3.0 description of the JSON API
 test_app.py             # Pytest test suite
 test_api.py             # Pytest tests for the JSON API, tokens, numbering and migrations
+test_version.py         # Pytest tests for the version display
+docs/screenshots/       # Screenshots used in this README
 requirements.txt        # Python dependencies
 templates/
   base.html             # Base layout template
@@ -90,6 +122,7 @@ templates/
   users.html            # Admin user management
   search.html           # Global search page
   dashboard.html        # Cross-project stats dashboard
+  tokens.html           # API Tokens page
 uploads/                # Uploaded attachment files (auto-created)
 logs/                   # Application log files (auto-created)
 tests.db                # SQLite database (auto-created)
@@ -100,8 +133,8 @@ tests.db                # SQLite database (auto-created)
 | Table | Purpose |
 |-------|---------|
 | `users` | User accounts with hashed passwords and admin flag |
-| `projects` | Test project containers with archive support |
-| `tests` | Test cases with status, output, notes, assignment, ordering, and user tracking |
+| `projects` | Test project containers with archive support and the per-project test-number counter |
+| `tests` | Test cases with status, output, notes, assignment, ordering, section, expected result, version tested, per-project number, and user tracking |
 | `attachments` | File attachments linked to tests |
 | `test_comments` | Discussion comments on individual tests |
 | `test_history` | Audit log of test result status changes |
@@ -111,6 +144,8 @@ tests.db                # SQLite database (auto-created)
 ## JSON API
 
 Version 1.3.0 adds a JSON API under `/api`. The OpenAPI 3.0 description is in `openapi.json` and is served at `/api/openapi.json`.
+
+![API Tokens page with full-access and read-only tokens](docs/screenshots/tokens.png)
 
 **Authentication.** Create a token on the **API Tokens** page (`/tokens`). The token is shown once; only a hash is stored. Send it as `Authorization: Bearer <token>`. Read-only tokens can use `GET` only. Users can revoke their own tokens; admins can revoke any token. The browser session also works for same-origin calls, but session-authenticated `POST`, `PATCH`, `PUT` and `DELETE` requests must send the session CSRF token in the `X-CSRF-Token` header. Bearer-token requests do not need CSRF. Any logged-in user can manage projects and tests through the API, the same as in the web UI.
 
@@ -160,13 +195,11 @@ pytest -v
 
 Tests cover authentication, invite-only registration, reverse-proxy handling, projects CRUD, test cases CRUD, reordering, status filtering, attachments, comments, user management, search, dashboard, export, CSV import, bulk actions, cascading deletes, schema migration, the JSON API, API tokens, per-project test numbers, and concurrent startup migrations.
 
-## License
-
-This project is licensed under the [MIT License](LICENSE).
-
 ## Invite-Only Registration
 
 Once at least one account exists, `/register` only works with a valid invite link.
+
+![Manage Users page with the user list and invites](docs/screenshots/users.png)
 
 **Issuing an invite (admins):**
 
@@ -214,3 +247,7 @@ With `TRUST_PROXY=1`, an admin who creates an invite while using the HTTPS URL g
 **gunicorn:** gunicorn trusts `X-Forwarded-Proto` only from peers in `forwarded_allow_ips` (default `127.0.0.1,::1`). A local proxy such as `tailscale serve` connects from localhost, so gunicorn marks those requests as HTTPS itself; ProxyFix additionally applies `X-Forwarded-Host` and `X-Forwarded-For`. Leave `forwarded_allow_ips` at its default (do not set it to `*`). ProxyFix is the component that handles the forwarded headers for host and client IP.
 
 **Forged headers:** if the app also listens on the LAN over plain HTTP (for example `0.0.0.0:5022`), a LAN client can connect directly and send its own `X-Forwarded-*` headers, and ProxyFix will believe them. That can change the scheme and host in URLs generated for that client's own requests (for example an invite link that client creates), make that client's session cookie `Secure` (breaking its own HTTP login until the header is dropped), and put a forged client IP in the app log. It does not bypass login, CSRF or admin checks. On a trusted LAN this is low risk. To avoid it entirely, bind gunicorn to `127.0.0.1:5022` so only the local proxy can reach it (this ends plain-HTTP LAN access).
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

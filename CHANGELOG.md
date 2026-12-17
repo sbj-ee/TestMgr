@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2 - 2026-12-17
+
+### Changed
+- README refreshed to cover every feature through 1.3.1: sections, drag-to-reorder and Move Up/Down, Expected Result and Version Tested, the duplicate-title warning, the Archived projects page, per-project test numbers, the JSON API and API tokens, the version display, and startup migrations that are safe with multiple workers. The production gunicorn example now uses port 5022, matching the deployment and the reverse-proxy notes. Added screenshots of the project list, project view, duplicate-title warning, archived projects, Manage Users with invites, and API Tokens.
+
 ## 1.3.1 - 2026-12-17
 
 ### Added
