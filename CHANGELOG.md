@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 - 2026-12-17
+
+### Added
+- The app version from the `VERSION` file is shown as e.g. `v1.3.1` in small muted text under the "Test Repository" heading in the header, on every page including Login and Register. It is read once at startup.
+
 ## 1.3.0 - 2026-12-17
 
 ### Added

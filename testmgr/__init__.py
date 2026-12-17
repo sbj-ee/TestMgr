@@ -12,6 +12,19 @@ from . import db
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def read_version(path=None):
+    """Return the version string from the VERSION file, or '' if it cannot be read."""
+    try:
+        with open(path or os.path.join(BASE_DIR, "VERSION")) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+# read once, when the application is imported/started
+APP_VERSION = read_version()
+
+
 def load_secret_key(key_file=None):
     """Use SECRET_KEY from the environment, else a random key persisted to key_file."""
     key = os.environ.get("SECRET_KEY")
@@ -116,6 +129,11 @@ def create_app(config=None):
         app.config["PREFERRED_URL_SCHEME"] = scheme
     if config:
         app.config.update(config)
+    app.config.setdefault("APP_VERSION", APP_VERSION)
+
+    @app.context_processor
+    def inject_app_version():
+        return {"app_version": app.config["APP_VERSION"]}
 
     app.session_interface = RequestSecureSessionInterface()
 
