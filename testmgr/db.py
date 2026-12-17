@@ -182,6 +182,21 @@ def init_db(path):
                 WHERE t2.project_id = tests.project_id AND t2.created_at <= tests.created_at AND t2.id <= tests.id
             ) - 1
         """)
+    # invite-only registration: one-time invite tokens (only a SHA-256 hash is stored).
+    # Usernames are recorded as text so the history survives if a user is deleted.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS invites (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            token_hash TEXT NOT NULL UNIQUE,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT DEFAULT NULL,
+            used_at TEXT DEFAULT NULL,
+            used_by TEXT DEFAULT NULL,
+            revoked_at TEXT DEFAULT NULL,
+            revoked_by TEXT DEFAULT NULL
+        )
+    """)
     conn.commit()
     conn.close()
 

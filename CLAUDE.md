@@ -45,12 +45,13 @@ Flask app in the `testmgr/` package (app factory + blueprints), Jinja2 templates
 - **attachments**: File attachments linked to tests (stored in `uploads/`)
 - **test_comments**: Comments on individual tests
 - **test_history**: Audit log of test result changes
+- **invites**: One-time registration invite token hashes
 
 Foreign keys are enforced (`PRAGMA foreign_keys = ON` per connection), so deleting a project/test cascades to its child rows; only the files in `uploads/` need removing by hand.
 
 ### Key Features
 
-- Session-based auth with login/register, admin user management
+- Session-based auth with login and invite-only registration (admin invite links; first account on a fresh install is admin), admin user management
 - Project CRUD with clone, archive/unarchive, and Markdown report export
 - Test CRUD with pass/fail/pending status, file attachments, reordering, and result history
 - Status filtering and global search across all tests

@@ -77,4 +77,73 @@
     </tbody>
 </table>
 {% endif %}
+
+<h2 style="margin-top: 28px;">Invites</h2>
+<p style="font-size: 0.9rem; color: #6b7280;">Registration is by invitation only. Create an invite link and send it to the new user. Each link works once. All times are UTC.</p>
+
+{% if new_invite %}
+<div class="card" id="new-invite">
+    <h3>New invite link (invite #{{ new_invite['id'] }})</h3>
+    <p style="font-size: 0.9rem;">Copy this link now and send it to the new user. For security only a hash is stored, so the link <strong>cannot be shown again</strong>. If it is lost, revoke this invite and create a new one.</p>
+    <input type="text" id="invite-link" value="{{ new_invite['link'] }}" readonly onclick="this.select()" style="width: 100%; font-family: monospace;">
+</div>
+{% endif %}
+
+<div class="card">
+    <h3>Create Invite</h3>
+    {% if invite_error %}
+        <div class="error-msg">{{ invite_error }}</div>
+    {% endif %}
+    <form method="POST" action="{{ url_for('users.create_invite') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field-label" for="expires_hours">Expires after (hours)</label>
+        <input type="number" id="expires_hours" name="expires_hours" min="1" max="8760" value="{{ default_expiry_hours }}" style="width: 160px;">
+        <p style="font-size: 0.8rem; color: #6b7280; margin-top: -6px;">Leave blank for an invite that never expires.</p>
+        <button type="submit" class="btn btn-primary">Create Invite Link</button>
+    </form>
+</div>
+
+{% if invites %}
+<table class="user-table">
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Status</th>
+            <th>Created by</th>
+            <th>Created (UTC)</th>
+            <th>Expires (UTC)</th>
+            <th>Used by</th>
+            <th>Used (UTC)</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for inv in invites %}
+        <tr>
+            <td>{{ inv['id'] }}</td>
+            <td>
+                {% if inv['status'] == 'unused' %}<span class="badge badge-pass">unused</span>
+                {% elif inv['status'] == 'used' %}<span class="badge badge-pending">used</span>
+                {% elif inv['status'] == 'expired' %}<span class="badge badge-pending">expired</span>
+                {% else %}<span class="badge badge-fail">revoked</span>{% endif %}
+            </td>
+            <td>{{ inv['created_by'] }}</td>
+            <td style="font-size: 0.85rem;">{{ inv['created_at'] }}</td>
+            <td style="font-size: 0.85rem;">{{ inv['expires_at'] or 'never' }}</td>
+            <td>{{ inv['used_by'] or '' }}</td>
+            <td style="font-size: 0.85rem;">{{ inv['used_at'] or '' }}{% if inv['revoked_at'] %}revoked {{ inv['revoked_at'] }} by {{ inv['revoked_by'] }}{% endif %}</td>
+            <td>
+                {% if inv['status'] in ('unused', 'expired') %}
+                <form method="POST" action="{{ url_for('users.revoke_invite', invite_id=inv['id']) }}" class="inline-form"
+                      onsubmit="return confirm('Revoke invite #{{ inv['id'] }}?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
+                </form>
+                {% else %}<span style="font-size: 0.8rem; color: #9ca3af;">&mdash;</span>{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p style="font-size: 0.9rem; color: #6b7280;">No invites yet.</p>
+{% endif %}
 {% endblock %}
