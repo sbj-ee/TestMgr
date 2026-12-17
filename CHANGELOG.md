@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 - 2026-12-17
+
+### Added
+- Sections for tests: an optional Section on each test. The project view groups tests under section headings and has a Section filter (including "(No section)").
+- Drag-to-reorder tests with a drag handle. The new order is saved through `POST /projects/<id>/tests/reorder` (CSRF protected, login required). Move Up / Move Down stay as the non-drag fallback.
+- Expected Result and Version Tested fields on tests, shown in the add and edit forms, Markdown/CSV export, CSV import, duplicate and project clone.
+- Duplicate-title warning when adding or editing a test whose title already exists in the same project (case-insensitive). Nothing is saved until the user ticks "Add it anyway" / "Save anyway".
+- An "Archived projects (N)" link on the home page that opens a separate `/archived` page.
+- Time zone labels: stored UTC timestamps are shown in `DISPLAY_TIMEZONE` (default `America/Chicago`) with the zone abbreviation, e.g. `2026-12-17 08:30 CST`. Export files label their timestamps as UTC.
+- Security headers on every response: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy whose `script-src` is `'self'` (no inline scripts). Inline scripts and handlers moved to `static/app.js` and `static/project.js`; no external CDN.
+
+### Changed
+- On project cards, Delete moved out of the Rename/Clone/Archive row into a separate row at the bottom right of the card. The confirmation prompt is kept.
+- Logout is now a POST form with a CSRF token. `GET /logout` returns 405.
+- Search also matches Section, Expected Result and Version Tested.
+- Database: `tests` gains `section`, `expected_result` and `version_tested` columns (empty for existing tests), added automatically on startup.
+
 ## 1.1.0 - 2026-12-17
 
 ### Added

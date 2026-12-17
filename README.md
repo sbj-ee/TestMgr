@@ -5,13 +5,13 @@ A Flask web application for managing test cases across projects. Track test desc
 ## Features
 
 - **Projects**: Create, rename, clone, archive/unarchive, and delete test projects with progress bars
-- **Test Cases**: Each test includes description, steps, pass/fail/pending status, output, notes, and duplicate
+- **Test Cases**: Each test includes description, steps, expected result, version tested, section, pass/fail/pending status, output, notes, and duplicate
 - **Test Assignment**: Assign tests to specific users, filter by "Assigned to Me"
 - **Comments**: Discussion thread per test, with delete for authors and admins
 - **File Attachments**: Upload and manage files attached to individual tests
 - **User Authentication**: Login with hashed passwords, session-based auth; registration is by admin invite (the first account on a fresh install registers freely and becomes admin)
 - **Admin User Management**: Add users, reset passwords, toggle admin roles, delete users, issue and revoke one-time invite links
-- **Test Reordering**: Move tests up/down within a project
+- **Test Reordering**: Drag tests by the handle, or move them up/down, within a project
 - **Status Filtering**: Filter tests by All, Passed, Failed, Pending, or Assigned to Me
 - **Global Search**: Search across all test descriptions, steps, output, and notes
 - **Test History**: Audit log tracking who changed test results and when
@@ -52,6 +52,14 @@ The SQLite database and uploads directory are created automatically.
 The first user to register is automatically granted admin privileges. After that, registration is **invite-only** (see below).
 
 All POST forms are protected by a per-session CSRF token, and attachments are always served as downloads.
+
+## Display Time Zone
+
+Timestamps are stored in UTC. Pages show them converted to `DISPLAY_TIMEZONE` (default `America/Chicago`) with the zone abbreviation, for example `2026-12-17 08:30 CST`. Set `DISPLAY_TIMEZONE` to any IANA zone name (for example `UTC`) to change this; an unknown name falls back to UTC. Markdown and CSV exports keep UTC and label it.
+
+## Security Headers
+
+Every response includes `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and a `Content-Security-Policy` with `script-src 'self'`. All JavaScript is served from `static/`; there are no inline scripts or inline event handlers and no external CDN. Inline `style="..."` attributes remain, so `style-src` allows `'unsafe-inline'`. Logout is a POST form with a CSRF token.
 
 ## Project Structure
 
@@ -96,7 +104,7 @@ tests.db                # SQLite database (auto-created)
 
 ## Testing
 
-165 tests using pytest. Run the test suite with:
+201 tests using pytest. Run the test suite with:
 
 ```bash
 pip install pytest

@@ -18,14 +18,39 @@
     <h3>Add Test</h3>
     <form method="POST" action="{{ url_for('testcases.create_test', project_id=project['id']) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label class="field-label" for="description">Test Description</label>
-        <input type="text" id="description" name="description" placeholder="What is being tested" required>
+        <input type="text" id="description" name="description" placeholder="What is being tested" required
+               {% if duplicate_warning and duplicate_warning['action'] == 'create' %}value="{{ duplicate_warning['description'] }}"{% endif %}>
+
+        <label class="field-label" for="section">Section</label>
+        <input type="text" id="section" name="section" list="section-options" placeholder="Optional, e.g. Login"
+               value="{{ duplicate_warning['section'] if duplicate_warning and duplicate_warning['action'] == 'create' else (section_filter if section_filter and section_filter != no_section else '') }}">
 
         <label class="field-label" for="steps">Test Steps</label>
-        <textarea id="steps" name="steps" placeholder="Step-by-step instructions to execute the test" required></textarea>
+        <textarea id="steps" name="steps" placeholder="Step-by-step instructions to execute the test" required>{% if duplicate_warning and duplicate_warning['action'] == 'create' %}{{ duplicate_warning['steps'] }}{% endif %}</textarea>
+
+        <label class="field-label" for="expected_result">Expected Result</label>
+        <textarea id="expected_result" name="expected_result" placeholder="What should happen if the test passes">{% if duplicate_warning and duplicate_warning['action'] == 'create' %}{{ duplicate_warning['expected_result'] }}{% endif %}</textarea>
+
+        <label class="field-label" for="version_tested">Version Tested</label>
+        <input type="text" id="version_tested" name="version_tested" placeholder="Optional, e.g. 1.2.0"
+               value="{{ duplicate_warning['version_tested'] if duplicate_warning and duplicate_warning['action'] == 'create' else '' }}">
+
+        {% if duplicate_warning and duplicate_warning['action'] == 'create' %}
+        <div class="warning-msg" id="duplicate-warning">
+            A test titled "{{ duplicate_warning['description'] }}" already exists in this project.
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin-left: 8px;">
+                <input type="checkbox" name="confirm_duplicate" value="1" required> Add it anyway
+            </label>
+        </div>
+        {% endif %}
 
         <button type="submit" class="btn btn-primary">Add Test</button>
     </form>
 </div>
+
+<datalist id="section-options">
+    {% for sec in sections %}<option value="{{ sec }}"></option>{% endfor %}
+</datalist>
 
 <div class="btn-group" style="margin-bottom: 16px;">
     <a href="{{ url_for('projects.project_detail', project_id=project['id']) }}"
@@ -39,12 +64,26 @@
     <span style="border-left: 1px solid var(--border); margin: 0 4px;"></span>
     <a href="{{ url_for('projects.project_detail', project_id=project['id'], assigned='me') }}"
        class="btn btn-sm {{ 'btn-primary' if assigned_filter == 'me' else 'btn-secondary' }}">Assigned to Me</a>
+    {% if sections %}
     <span style="border-left: 1px solid var(--border); margin: 0 4px;"></span>
-    <button class="btn btn-sm btn-secondary" onclick="toggleAll(true)">Expand All</button>
-    <button class="btn btn-sm btn-secondary" onclick="toggleAll(false)">Collapse All</button>
+    <form method="GET" action="{{ url_for('projects.project_detail', project_id=project['id']) }}" class="section-filter">
+        {% if status_filter != 'all' %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+        {% if assigned_filter %}<input type="hidden" name="assigned" value="{{ assigned_filter }}">{% endif %}
+        <label for="section-filter" style="font-size: 0.85rem;">Section</label>
+        <select id="section-filter" name="section" data-auto-submit>
+            <option value="">All sections</option>
+            {% for sec in sections %}<option value="{{ sec }}" {{ 'selected' if section_filter == sec else '' }}>{{ sec }}</option>{% endfor %}
+            {% if has_unsectioned %}<option value="{{ no_section }}" {{ 'selected' if section_filter == no_section else '' }}>(No section)</option>{% endif %}
+        </select>
+        <noscript><button type="submit" class="btn btn-sm btn-secondary">Filter</button></noscript>
+    </form>
+    {% endif %}
+    <span style="border-left: 1px solid var(--border); margin: 0 4px;"></span>
+    <button type="button" class="btn btn-sm btn-secondary" data-toggle-all="expand">Expand All</button>
+    <button type="button" class="btn btn-sm btn-secondary" data-toggle-all="collapse">Collapse All</button>
     <span style="border-left: 1px solid var(--border); margin: 0 4px;"></span>
     <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.85rem;">
-        <input type="checkbox" class="bulk-check" id="select-all" onchange="toggleSelectAll(this.checked)"> Select All
+        <input type="checkbox" class="bulk-check" id="select-all"> Select All
     </label>
 </div>
 
@@ -54,27 +93,35 @@
         <input type="hidden" name="test_ids" id="bulk-test-ids">
         <input type="hidden" name="action" id="bulk-action-field">
         <input type="hidden" name="assign_to" id="bulk-assign-to">
-        <button type="button" class="btn btn-sm" style="background: var(--badge-pass-text); color: #fff;" onclick="submitBulk('pass')">Mark Pass</button>
-        <button type="button" class="btn btn-sm" style="background: var(--badge-fail-text); color: #fff;" onclick="submitBulk('fail')">Mark Fail</button>
-        <button type="button" class="btn btn-sm btn-secondary" onclick="submitBulk('pending')">Mark Pending</button>
+        <button type="button" class="btn btn-sm" style="background: var(--badge-pass-text); color: #fff;" data-bulk="pass">Mark Pass</button>
+        <button type="button" class="btn btn-sm" style="background: var(--badge-fail-text); color: #fff;" data-bulk="fail">Mark Fail</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-bulk="pending">Mark Pending</button>
         <select id="bulk-assign-select" style="padding: 4px 8px; border: 1px solid var(--input-border); border-radius: 6px; font-size: 0.8rem; background: var(--input-bg); color: var(--input-text);"
-                onchange="if(this.value!==''){submitBulkAssign(this.value)}">
+                data-bulk-assign>
             <option value="">Assign to...</option>
             <option value="__unassign__">Unassigned</option>
             {% for u in users %}
                 <option value="{{ u['username'] }}">{{ u['username'] }}</option>
             {% endfor %}
         </select>
-        <button type="button" class="btn btn-sm btn-danger" onclick="submitBulk('delete')">Delete Selected</button>
+        <button type="button" class="btn btn-sm btn-danger" data-bulk="delete">Delete Selected</button>
     </form>
 </div>
 
 {% if tests %}
-    {% for test in tests %}
-    <div class="card" data-test-id="{{ test['id'] }}">
+  <p class="reorder-hint">Drag the <span aria-hidden="true">&#x2630;</span> handle to reorder tests{% if grouped %} within a section{% endif %}. Move Up / Move Down do the same without dragging. <span id="reorder-status" role="status" aria-live="polite"></span></p>
+  <div id="test-list" data-reorder-url="{{ url_for('testcases.reorder_tests', project_id=project['id']) }}" data-csrf="{{ csrf_token() }}">
+  {% for group in groups %}
+    {% if grouped %}
+    <h3 class="section-heading">{{ group['name'] if group['name'] else 'No section' }} <span class="section-count">{{ group['tests']|length }}</span></h3>
+    {% endif %}
+    <div class="section-group" data-section="{{ group['name'] }}">
+    {% for test in group['tests'] %}
+    <div class="card test-card" data-test-id="{{ test['id'] }}">
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
-            <input type="checkbox" class="bulk-check test-check" value="{{ test['id'] }}" onchange="updateBulkBar()">
-            <div class="test-summary" onclick="toggleTest({{ test['id'] }})" style="flex: 1; min-width: 0;">
+            <span class="drag-handle" draggable="true" title="Drag to reorder" aria-hidden="true">&#x2630;</span>
+            <input type="checkbox" class="bulk-check test-check" value="{{ test['id'] }}">
+            <div class="test-summary" data-toggle-test="{{ test['id'] }}" style="flex: 1; min-width: 0;">
                 {% if test['passed'] == 1 %}
                     <span class="badge badge-pass">Pass</span>
                 {% elif test['passed'] == 0 %}
@@ -83,11 +130,12 @@
                     <span class="badge badge-pending">Pending</span>
                 {% endif %}
                 <span class="desc-preview">{{ test['description'] }}</span>
+                {% if test['section'] %}<span class="badge badge-section">{{ test['section'] }}</span>{% endif %}
                 {% if test['assigned_to'] %}<span class="meta-preview">{{ test['assigned_to'] }}</span>{% endif %}
             </div>
         </div>
         <div class="btn-group" style="margin-left: 26px;">
-            <button type="button" class="toggle-btn" onclick="toggleTest({{ test['id'] }})" id="toggle-{{ test['id'] }}">Show</button>
+            <button type="button" class="toggle-btn" data-toggle-test="{{ test['id'] }}" id="toggle-{{ test['id'] }}">Show</button>
             <form method="POST" action="{{ url_for('testcases.move_test', test_id=test['id'], direction='up') }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-secondary btn-xs" {% if loop.first %}disabled{% endif %}>Move Up</button>
             </form>
@@ -98,7 +146,7 @@
                 <button type="submit" class="btn btn-secondary btn-xs">Duplicate</button>
             </form>
             <form method="POST" action="{{ url_for('testcases.delete_test', test_id=test['id']) }}" class="inline-form"
-                  onsubmit="return confirm('Delete this test?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  data-confirm="Delete this test?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-danger btn-xs">Delete</button>
             </form>
         </div>
@@ -108,7 +156,7 @@
 
             <div class="meta">
                 {% if test['created_by'] %}<span>Created by: <strong>{{ test['created_by'] }}</strong></span>{% endif %}
-                {% if test['executed_by'] %}<span>Executed by: <strong>{{ test['executed_by'] }}</strong>{% if test['executed_at'] %} on {{ test['executed_at'] }}{% endif %}</span>{% endif %}
+                {% if test['executed_by'] %}<span>Executed by: <strong>{{ test['executed_by'] }}</strong>{% if test['executed_at'] %} on {{ test['executed_at']|localtime }}{% endif %}</span>{% endif %}
                 {% if test['assigned_to'] %}<span>Assigned to: <strong>{{ test['assigned_to'] }}</strong></span>{% endif %}
             </div>
 
@@ -116,42 +164,62 @@
             <select name="assigned_to" style="width: 100%; padding: 8px 12px; border: 1px solid var(--input-border); border-radius: 6px; font-size: 0.95rem; font-family: inherit; margin-bottom: 12px; background: var(--input-bg); color: var(--input-text);">
                 <option value="">Unassigned</option>
                 {% for u in users %}
-                    <option value="{{ u['username'] }}" {{ 'selected' if test['assigned_to'] == u['username'] else '' }}>{{ u['username'] }}</option>
+                    <option value="{{ u['username'] }}" {{ 'selected' if (pending_edit['assigned_to'] if pending_edit else test['assigned_to']) == u['username'] else '' }}>{{ u['username'] }}</option>
                 {% endfor %}
             </select>
 
+            {% set pending_edit = duplicate_warning if duplicate_warning and duplicate_warning['action'] == 'edit' and duplicate_warning['test_id'] == test['id'] else none %}
+            {% if pending_edit %}
+            <div class="warning-msg" id="duplicate-warning">
+                Another test in this project is already titled "{{ pending_edit['description'] }}". Your changes below are not saved yet.
+            </div>
+            {% endif %}
             <label class="field-label">Description</label>
-            <input type="text" name="description" value="{{ test['description'] }}" required>
+            <input type="text" name="description" value="{{ pending_edit['description'] if pending_edit else test['description'] }}" required>
+
+            <label class="field-label">Section</label>
+            <input type="text" name="section" list="section-options" value="{{ pending_edit['section'] if pending_edit else (test['section'] or '') }}" placeholder="Optional">
 
             <label class="field-label">Test Steps</label>
-            <textarea name="steps">{{ test['steps'] }}</textarea>
+            <textarea name="steps">{{ pending_edit['steps'] if pending_edit else test['steps'] }}</textarea>
+
+            <label class="field-label">Expected Result</label>
+            <textarea name="expected_result" placeholder="What should happen if the test passes">{{ pending_edit['expected_result'] if pending_edit else (test['expected_result'] or '') }}</textarea>
+
+            <label class="field-label">Version Tested</label>
+            <input type="text" name="version_tested" value="{{ pending_edit['version_tested'] if pending_edit else (test['version_tested'] or '') }}" placeholder="Optional, e.g. 1.2.0">
 
             <label class="field-label">Result</label>
             <div class="radio-group">
                 <label>
-                    <input type="radio" name="passed" value="" {{ '' if test['passed'] is not none else 'checked' }}>
+                    <input type="radio" name="passed" value="" {{ '' if (pending_edit['passed'] if pending_edit else ('' if test['passed'] is none else test['passed']|string)) != '' else 'checked' }}>
                     Pending
                 </label>
                 <label>
-                    <input type="radio" name="passed" value="1" {{ 'checked' if test['passed'] == 1 else '' }}>
+                    <input type="radio" name="passed" value="1" {{ 'checked' if (pending_edit['passed'] if pending_edit else (test['passed']|string if test['passed'] is not none else '')) == '1' else '' }}>
                     Pass
                 </label>
                 <label>
-                    <input type="radio" name="passed" value="0" {{ 'checked' if test['passed'] == 0 else '' }}>
+                    <input type="radio" name="passed" value="0" {{ 'checked' if (pending_edit['passed'] if pending_edit else (test['passed']|string if test['passed'] is not none else '')) == '0' else '' }}>
                     Fail
                 </label>
             </div>
 
             <label class="field-label">Test Output</label>
-            <textarea name="output" placeholder="Paste test output here">{{ test['output'] }}</textarea>
+            <textarea name="output" placeholder="Paste test output here">{{ pending_edit['output'] if pending_edit else test['output'] }}</textarea>
 
             {% if test['output'] %}
                 <div class="output-block">{{ test['output'] }}</div>
             {% endif %}
 
             <label class="field-label">Notes</label>
-            <textarea name="notes" placeholder="Internal notes, observations, or comments">{{ test['notes'] }}</textarea>
+            <textarea name="notes" placeholder="Internal notes, observations, or comments">{{ pending_edit['notes'] if pending_edit else test['notes'] }}</textarea>
 
+            {% if pending_edit %}
+            <label style="display: flex; align-items: center; gap: 6px; margin-top: 8px;">
+                <input type="checkbox" name="confirm_duplicate" value="1" required> Save anyway, even though the title is already used
+            </label>
+            {% endif %}
             <div style="margin-top: 12px;">
                 <button type="submit" class="btn btn-primary">Save Changes</button>
             </div>
@@ -165,7 +233,7 @@
                     <li style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
                         <a href="{{ url_for('testcases.download_attachment', attachment_id=att['id']) }}">{{ att['original_name'] }}</a>
                         <form method="POST" action="{{ url_for('testcases.delete_attachment', attachment_id=att['id']) }}" class="inline-form"
-                              onsubmit="return confirm('Delete this attachment?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                              data-confirm="Delete this attachment?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-danger btn-sm">Remove</button>
                         </form>
                     </li>
@@ -190,7 +258,7 @@
                     <strong>{{ entry['old_status'] or 'Pending' }}</strong>
                     to
                     <strong>{{ entry['new_status'] or 'Pending' }}</strong>
-                    <span style="font-size: 0.8rem;">&mdash; {{ entry['changed_at'] }}</span>
+                    <span style="font-size: 0.8rem;">&mdash; {{ entry['changed_at']|localtime }}</span>
                 </li>
                 {% endfor %}
             </ul>
@@ -205,10 +273,10 @@
                     <li style="margin-bottom: 8px; font-size: 0.9rem;">
                         <div>
                             <strong>{{ cmt['username'] }}</strong>
-                            <span style="color: var(--muted); font-size: 0.8rem;">&mdash; {{ cmt['created_at'] }}</span>
+                            <span style="color: var(--muted); font-size: 0.8rem;">&mdash; {{ cmt['created_at']|localtime }}</span>
                             {% if cmt['username'] == g.user['username'] or g.user['is_admin'] %}
                             <form method="POST" action="{{ url_for('testcases.delete_comment', comment_id=cmt['id']) }}" class="inline-form"
-                                  onsubmit="return confirm('Delete this comment?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                  data-confirm="Delete this comment?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-danger btn-sm" style="margin-left: 4px;">Delete</button>
                             </form>
                             {% endif %}
@@ -226,6 +294,9 @@
         </div>{# end test-body #}
     </div>
     {% endfor %}
+    </div>{# end section-group #}
+  {% endfor %}
+  </div>{# end test-list #}
 {% else %}
     {% if status_filter != 'all' or assigned_filter %}
         <p style="color: var(--muted);">No tests match this filter.</p>
@@ -233,80 +304,6 @@
         <p style="color: var(--muted);">No tests yet. Add one above.</p>
     {% endif %}
 {% endif %}
-<script>
-function toggleTest(id) {
-    var body = document.getElementById('test-body-' + id);
-    var btn = document.getElementById('toggle-' + id);
-    if (body.classList.contains('collapsed')) {
-        body.classList.remove('collapsed');
-        btn.textContent = 'Hide';
-        sessionStorage.setItem('test-' + id, 'open');
-    } else {
-        body.classList.add('collapsed');
-        btn.textContent = 'Show';
-        sessionStorage.removeItem('test-' + id);
-    }
-}
-function toggleAll(expand) {
-    document.querySelectorAll('.test-body').forEach(function(el) {
-        var id = el.id.replace('test-body-', '');
-        var btn = document.getElementById('toggle-' + id);
-        if (expand) {
-            el.classList.remove('collapsed');
-            if (btn) btn.textContent = 'Hide';
-            sessionStorage.setItem('test-' + id, 'open');
-        } else {
-            el.classList.add('collapsed');
-            if (btn) btn.textContent = 'Show';
-            sessionStorage.removeItem('test-' + id);
-        }
-    });
-}
-function updateBulkBar() {
-    var checks = document.querySelectorAll('.test-check:checked');
-    var bar = document.getElementById('bulk-bar');
-    var countEl = document.getElementById('bulk-count');
-    var selectAll = document.getElementById('select-all');
-    var allChecks = document.querySelectorAll('.test-check');
-    if (checks.length > 0) {
-        bar.style.display = 'flex';
-        countEl.textContent = checks.length + ' test(s) selected';
-    } else {
-        bar.style.display = 'none';
-    }
-    selectAll.checked = allChecks.length > 0 && checks.length === allChecks.length;
-}
-function toggleSelectAll(checked) {
-    document.querySelectorAll('.test-check').forEach(function(cb) { cb.checked = checked; });
-    updateBulkBar();
-}
-function submitBulk(action) {
-    var checks = document.querySelectorAll('.test-check:checked');
-    if (checks.length === 0) return;
-    if (action === 'delete' && !confirm('Delete ' + checks.length + ' selected test(s)?')) return;
-    var ids = Array.from(checks).map(function(cb) { return cb.value; }).join(',');
-    document.getElementById('bulk-test-ids').value = ids;
-    document.getElementById('bulk-action-field').value = action;
-    document.getElementById('bulk-form').submit();
-}
-function submitBulkAssign(val) {
-    var checks = document.querySelectorAll('.test-check:checked');
-    if (checks.length === 0) { document.getElementById('bulk-assign-select').value = ''; return; }
-    var ids = Array.from(checks).map(function(cb) { return cb.value; }).join(',');
-    document.getElementById('bulk-test-ids').value = ids;
-    document.getElementById('bulk-action-field').value = 'assign';
-    document.getElementById('bulk-assign-to').value = val === '__unassign__' ? '' : val;
-    document.getElementById('bulk-form').submit();
-}
-(function() {
-    document.querySelectorAll('.test-body').forEach(function(el) {
-        var id = el.id.replace('test-body-', '');
-        if (sessionStorage.getItem('test-' + id) === 'open') {
-            el.classList.remove('collapsed');
-            var btn = document.getElementById('toggle-' + id);
-            if (btn) btn.textContent = 'Hide';
-        }
-    });
-})();
-</script>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='project.js') }}"></script>
 {% endblock %}

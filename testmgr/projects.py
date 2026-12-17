@@ -52,30 +52,76 @@ def create_project():
     return redirect(url_for("main.index"))
 
 
-@bp.route("/projects/<int:project_id>")
-@login_required
-def project_detail(project_id):
+NO_SECTION = "__none__"
+
+
+def project_page_context(project_id):
+    """Everything project.html needs (also used to re-render after a duplicate-title warning)."""
     project = get_project_or_404(project_id)
     conn = get_db()
     status_filter = request.args.get("status", "all")
     if status_filter not in _STATUS_FILTERS:
         status_filter = "all"
     assigned_filter = request.args.get("assigned", "")
+    section_filter = request.args.get("section", "").strip()
 
     sql = "SELECT * FROM tests WHERE project_id = ?" + _STATUS_FILTERS[status_filter]
     params = [project_id]
     if assigned_filter == "me":
         sql += " AND assigned_to = ?"
         params.append(g.user["username"])
-    tests = conn.execute(sql + " ORDER BY sort_order", params).fetchall()
+    known = {row[0] for row in conn.execute(
+        "SELECT DISTINCT COALESCE(section, '') FROM tests WHERE project_id = ?", (project_id,))}
+    if section_filter and section_filter != NO_SECTION and section_filter not in known:
+        section_filter = ""  # unknown section: show everything
+    if section_filter == NO_SECTION:
+        sql += " AND COALESCE(section, '') = ''"
+    elif section_filter:
+        sql += " AND section = ?"
+        params.append(section_filter)
+    tests = conn.execute(sql + " ORDER BY sort_order, id", params).fetchall()
+
+    # sections in order of first appearance, for the filter and for datalist suggestions
+    sections = []
+    has_unsectioned = False
+    for row in conn.execute(
+        "SELECT COALESCE(section, '') AS section FROM tests WHERE project_id = ? ORDER BY sort_order, id",
+        (project_id,),
+    ).fetchall():
+        if not row["section"]:
+            has_unsectioned = True
+        elif row["section"] not in sections:
+            sections.append(row["section"])
+
+    # group the displayed tests by section, groups ordered by first appearance;
+    # tests without a section go last
+    groups = []
+    by_name = {}
+    for t in tests:
+        name = t["section"] or ""
+        if name not in by_name:
+            by_name[name] = {"name": name, "tests": []}
+            groups.append(by_name[name])
+        by_name[name]["tests"].append(t)
+    groups.sort(key=lambda grp: grp["name"] == "")
+    grouped = len(sections) > 0 and not section_filter
 
     test_ids = [t["id"] for t in tests]
     users = conn.execute("SELECT username FROM users ORDER BY username").fetchall()
-    return render_template("project.html", project=project, tests=tests,
+    return dict(project=project, tests=tests, groups=groups, grouped=grouped,
+        sections=sections, has_unsectioned=has_unsectioned, section_filter=section_filter,
+        no_section=NO_SECTION,
         attachments=children_by_test("attachments", test_ids),
         history=children_by_test("test_history", test_ids),
         comments=children_by_test("test_comments", test_ids),
-        users=users, status_filter=status_filter, assigned_filter=assigned_filter)
+        users=users, status_filter=status_filter, assigned_filter=assigned_filter,
+        duplicate_warning=None)
+
+
+@bp.route("/projects/<int:project_id>")
+@login_required
+def project_detail(project_id):
+    return render_template("project.html", **project_page_context(project_id))
 
 
 @bp.route("/projects/<int:project_id>/rename", methods=["POST"])
@@ -101,6 +147,8 @@ def delete_project(project_id):
     conn.commit()
     current_app.logger.info("Project deleted: id=%s by %s", project_id, g.user["username"])
     flash("Project deleted.")
+    if request.form.get("return_to") == "archived":
+        return redirect(url_for("main.archived"))
     return redirect(url_for("main.index"))
 
 
@@ -122,10 +170,12 @@ def clone_project(project_id):
     attachments = children_by_test("attachments", [t["id"] for t in tests])
     for test in tests:
         cursor = conn.execute(
-            "INSERT INTO tests (project_id, description, steps, passed, output, notes, created_by, executed_by, sort_order) "
-            "VALUES (?, ?, ?, NULL, '', ?, ?, '', ?)",
+            "INSERT INTO tests (project_id, description, steps, passed, output, notes, created_by, executed_by, sort_order, "
+            "section, expected_result, version_tested) "
+            "VALUES (?, ?, ?, NULL, '', ?, ?, '', ?, ?, ?, ?)",
             (new_project_id, test["description"], test["steps"], test["notes"],
-             g.user["username"], test["sort_order"]),
+             g.user["username"], test["sort_order"],
+             test["section"], test["expected_result"], test["version_tested"]),
         )
         new_test_id = cursor.lastrowid
         for att in attachments[test["id"]]:
@@ -156,6 +206,8 @@ def archive_project(project_id):
     action = "archived" if new_val else "unarchived"
     current_app.logger.info("Project %s: '%s' by %s", action, project["name"], g.user["username"])
     flash("Project %s." % action)
+    if request.form.get("return_to") == "archived":
+        return redirect(url_for("main.archived"))
     return redirect(url_for("main.index"))
 
 
@@ -163,7 +215,8 @@ def _csv_report(tests, attachments, comments):
     si = StringIO()
     writer = csv.writer(si)
     writer.writerow(["#", "Description", "Steps", "Status", "Assigned To", "Created By",
-                     "Executed By", "Executed At", "Output", "Notes", "Attachments", "Comments"])
+                     "Executed By", "Executed At (UTC)", "Output", "Notes", "Attachments", "Comments",
+                     "Section", "Expected Result", "Version Tested"])
     for i, test in enumerate(tests, 1):
         att_names = "; ".join(a["original_name"] for a in attachments[test["id"]])
         cmt_text = "; ".join(f"{c['username']}: {c['body']}" for c in comments[test["id"]])
@@ -171,6 +224,7 @@ def _csv_report(tests, attachments, comments):
             i, test["description"], test["steps"], STATUS_LABELS[test["passed"]],
             test["assigned_to"], test["created_by"], test["executed_by"],
             test["executed_at"] or "", test["output"], test["notes"], att_names, cmt_text,
+            test["section"] or "", test["expected_result"] or "", test["version_tested"] or "",
         ])
     return si.getvalue()
 
@@ -186,7 +240,7 @@ def _markdown_report(project, tests, attachments, history, comments):
         f"# {project['name']} — Test Report",
         "",
         f"**Generated:** {generated}  ",
-        f"**Project created:** {project['created_at']}  ",
+        f"**Project created:** {project['created_at']} UTC  ",
         f"**Exported by:** {g.user['username']}",
         "",
         "## Summary",
@@ -209,11 +263,19 @@ def _markdown_report(project, tests, attachments, history, comments):
         if test["executed_by"]:
             executed_info = f"**Executed by:** {test['executed_by']}"
             if test["executed_at"]:
-                executed_info += f" on {test['executed_at']}"
+                executed_info += f" on {test['executed_at']} UTC"
             lines.append(executed_info + "  ")
+        if test["section"]:
+            lines.append(f"**Section:** {test['section']}  ")
+        if test["version_tested"]:
+            lines.append(f"**Version tested:** {test['version_tested']}  ")
         lines += ["", "**Steps:**", ""]
         lines += [f"> {step_line}" for step_line in test["steps"].splitlines()]
         lines.append("")
+        if test["expected_result"]:
+            lines += ["**Expected result:**", ""]
+            lines += [f"> {line}" for line in test["expected_result"].splitlines()]
+            lines.append("")
         if test["output"]:
             lines += ["**Output:**", "", "```", test["output"], "```", ""]
         if test["notes"]:
@@ -227,13 +289,13 @@ def _markdown_report(project, tests, attachments, history, comments):
             lines += [
                 f"- {entry['changed_by']}: "
                 f"{entry['old_status'] or 'Pending'} → {entry['new_status'] or 'Pending'} "
-                f"({entry['changed_at']})"
+                f"({entry['changed_at']} UTC)"
                 for entry in history[test["id"]]
             ]
             lines.append("")
         if comments[test["id"]]:
             lines += ["**Comments:**", ""]
-            lines += [f"- **{c['username']}** ({c['created_at']}): {c['body']}"
+            lines += [f"- **{c['username']}** ({c['created_at']} UTC): {c['body']}"
                       for c in comments[test["id"]]]
             lines.append("")
         lines += ["---", ""]
@@ -372,10 +434,13 @@ def import_tests(project_id):
         passed = status_values.get(norm.get("status", "").lower())
         max_order += 1
         conn.execute(
-            "INSERT INTO tests (project_id, description, steps, passed, output, notes, created_by, sort_order) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tests (project_id, description, steps, passed, output, notes, created_by, sort_order, "
+            "section, expected_result, version_tested) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (project_id, description, steps, passed, norm.get("output", ""),
-             norm.get("notes", ""), g.user["username"], max_order),
+             norm.get("notes", ""), g.user["username"], max_order,
+             norm.get("section", ""), norm.get("expected result", ""),
+             norm.get("version tested", "")),
         )
         imported += 1
     conn.commit()

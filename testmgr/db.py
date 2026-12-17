@@ -182,6 +182,10 @@ def init_db(path):
                 WHERE t2.project_id = tests.project_id AND t2.created_at <= tests.created_at AND t2.id <= tests.id
             ) - 1
         """)
+    # 1.2.0: sections, expected result and version tested (empty for existing tests)
+    for col in ("section", "expected_result", "version_tested"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE tests ADD COLUMN {col} TEXT DEFAULT ''")
     # invite-only registration: one-time invite tokens (only a SHA-256 hash is stored).
     # Usernames are recorded as text so the history survives if a user is deleted.
     conn.execute("""

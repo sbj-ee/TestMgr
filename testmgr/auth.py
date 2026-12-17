@@ -195,8 +195,9 @@ def register():
     )
 
 
-@bp.route("/logout")
+@bp.route("/logout", methods=["POST"])
 def logout():
+    """Log out. POST only (with CSRF token) so a cross-site GET cannot log users out."""
     username = g.user["username"] if g.user else "unknown"
     session.clear()
     current_app.logger.info("Logout: %s", username)

@@ -29,7 +29,7 @@
         <tr>
             <th>Username</th>
             <th>Role</th>
-            <th>Created</th>
+            <th>Created ({{ timezone_label() }})</th>
             <th>Reset Password</th>
             <th>Actions</th>
         </tr>
@@ -48,7 +48,7 @@
                     <span class="badge badge-pending">User</span>
                 {% endif %}
             </td>
-            <td style="font-size: 0.85rem; color: #6b7280;">{{ user['created_at'] }}</td>
+            <td style="font-size: 0.85rem; color: #6b7280;">{{ user['created_at']|localtime }}</td>
             <td>
                 <form method="POST" action="{{ url_for('users.reset_password', user_id=user['id']) }}" class="btn-group"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="password" name="new_password" placeholder="New password" required style="margin-bottom: 0; width: 160px;">
@@ -64,7 +64,7 @@
                             </button>
                         </form>
                         <form method="POST" action="{{ url_for('users.delete_user', user_id=user['id']) }}" class="inline-form"
-                              onsubmit="return confirm('Delete user {{ user['username'] }}?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                              data-confirm="Delete user {{ user['username'] }}?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-danger btn-sm">Delete</button>
                         </form>
                     {% else %}
@@ -79,13 +79,13 @@
 {% endif %}
 
 <h2 style="margin-top: 28px;">Invites</h2>
-<p style="font-size: 0.9rem; color: #6b7280;">Registration is by invitation only. Create an invite link and send it to the new user. Each link works once. All times are UTC.</p>
+<p style="font-size: 0.9rem; color: #6b7280;">Registration is by invitation only. Create an invite link and send it to the new user. Each link works once. Times are shown in {{ timezone_label() }}.</p>
 
 {% if new_invite %}
 <div class="card" id="new-invite">
     <h3>New invite link (invite #{{ new_invite['id'] }})</h3>
     <p style="font-size: 0.9rem;">Copy this link now and send it to the new user. For security only a hash is stored, so the link <strong>cannot be shown again</strong>. If it is lost, revoke this invite and create a new one.</p>
-    <input type="text" id="invite-link" value="{{ new_invite['link'] }}" readonly onclick="this.select()" style="width: 100%; font-family: monospace;">
+    <input type="text" id="invite-link" value="{{ new_invite['link'] }}" readonly data-select-on-click style="width: 100%; font-family: monospace;">
 </div>
 {% endif %}
 
@@ -109,10 +109,10 @@
             <th>#</th>
             <th>Status</th>
             <th>Created by</th>
-            <th>Created (UTC)</th>
-            <th>Expires (UTC)</th>
+            <th>Created ({{ timezone_label() }})</th>
+            <th>Expires ({{ timezone_label() }})</th>
             <th>Used by</th>
-            <th>Used (UTC)</th>
+            <th>Used ({{ timezone_label() }})</th>
             <th>Actions</th>
         </tr>
     </thead>
@@ -127,14 +127,14 @@
                 {% else %}<span class="badge badge-fail">revoked</span>{% endif %}
             </td>
             <td>{{ inv['created_by'] }}</td>
-            <td style="font-size: 0.85rem;">{{ inv['created_at'] }}</td>
-            <td style="font-size: 0.85rem;">{{ inv['expires_at'] or 'never' }}</td>
+            <td style="font-size: 0.85rem;">{{ inv['created_at']|localtime }}</td>
+            <td style="font-size: 0.85rem;">{{ inv['expires_at']|localtime if inv['expires_at'] else 'never' }}</td>
             <td>{{ inv['used_by'] or '' }}</td>
-            <td style="font-size: 0.85rem;">{{ inv['used_at'] or '' }}{% if inv['revoked_at'] %}revoked {{ inv['revoked_at'] }} by {{ inv['revoked_by'] }}{% endif %}</td>
+            <td style="font-size: 0.85rem;">{{ inv['used_at']|localtime if inv['used_at'] else '' }}{% if inv['revoked_at'] %}revoked {{ inv['revoked_at']|localtime }} by {{ inv['revoked_by'] }}{% endif %}</td>
             <td>
                 {% if inv['status'] in ('unused', 'expired') %}
                 <form method="POST" action="{{ url_for('users.revoke_invite', invite_id=inv['id']) }}" class="inline-form"
-                      onsubmit="return confirm('Revoke invite #{{ inv['id'] }}?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      data-confirm="Revoke this invite?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
                 </form>
                 {% else %}<span style="font-size: 0.8rem; color: #9ca3af;">&mdash;</span>{% endif %}

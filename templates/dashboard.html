@@ -74,7 +74,7 @@
             <span class="badge {{ 'badge-pass' if entry['old_status'] == 'Pass' else ('badge-fail' if entry['old_status'] == 'Fail' else 'badge-pending') }}">{{ entry['old_status'] or 'Pending' }}</span>
             to
             <span class="badge {{ 'badge-pass' if entry['new_status'] == 'Pass' else ('badge-fail' if entry['new_status'] == 'Fail' else 'badge-pending') }}">{{ entry['new_status'] or 'Pending' }}</span>
-            <span style="color: var(--muted); font-size: 0.8rem;">&mdash; {{ entry['changed_at'] }}</span>
+            <span style="color: var(--muted); font-size: 0.8rem;">&mdash; {{ entry['changed_at']|localtime }}</span>
         </li>
         {% endfor %}
     </ul>

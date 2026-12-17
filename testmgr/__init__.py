@@ -96,6 +96,7 @@ def create_app(config=None):
     app = Flask(
         __name__,
         template_folder=os.path.join(BASE_DIR, "templates"),
+        static_folder=os.path.join(BASE_DIR, "static"),
     )
     app.secret_key = load_secret_key()
     app.config.update(
@@ -135,6 +136,9 @@ def create_app(config=None):
     app.before_request(auth.csrf_protect)
     app.before_request(auth.load_user)
     app.jinja_env.globals["csrf_token"] = auth.csrf_token
+    from .timefmt import localtime, timezone_label
+    app.jinja_env.filters["localtime"] = localtime
+    app.jinja_env.globals["timezone_label"] = timezone_label
     app.teardown_appcontext(db.close_db)
 
     @app.after_request
@@ -142,6 +146,20 @@ def create_app(config=None):
         user = g.user["username"] if g.get("user") else "anonymous"
         app.logger.info("%s %s %s %s %s", request.remote_addr, user,
                         request.method, request.path, response.status_code)
+        return response
+
+    @app.after_request
+    def security_headers(response):
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        # same-origin: invite tokens travel in URLs, so never send them to other sites
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; object-src 'none'; base-uri 'self'; "
+            "form-action 'self'; frame-ancestors 'none'",
+        )
         return response
 
     db.init_db(app.config["DATABASE"])

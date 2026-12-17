@@ -1,6 +1,7 @@
 import pytest
 import os
 import io
+import re
 import sys
 import sqlite3
 
@@ -56,7 +57,7 @@ def non_admin_client(client):
         "password": "password123",
         "confirm_password": "password123",
     })
-    client.get("/logout")
+    client.post("/logout")
     register_invited(client, "user2")
     return client
 
@@ -93,9 +94,11 @@ def create_project(client, name="Test Project"):
 
 
 def create_test_case(client, project_id, description="Test Case 1", steps="Step 1"):
+    # confirm_duplicate keeps setup working when a test reuses the default title
     return client.post(f"/projects/{project_id}/tests", data={
         "description": description,
         "steps": steps,
+        "confirm_duplicate": "1",
     }, follow_redirects=True)
 
 
@@ -175,7 +178,7 @@ class TestAuth:
             "password": "pass",
             "confirm_password": "pass",
         })
-        client.get("/logout")
+        client.post("/logout")
         resp = client.post("/login", data={
             "username": "testuser",
             "password": "pass",
@@ -188,7 +191,7 @@ class TestAuth:
             "password": "pass",
             "confirm_password": "pass",
         })
-        client.get("/logout")
+        client.post("/logout")
         resp = client.post("/login", data={
             "username": "testuser",
             "password": "wrong",
@@ -196,7 +199,7 @@ class TestAuth:
         assert b"Invalid username or password" in resp.data
 
     def test_logout(self, auth_client):
-        resp = auth_client.get("/logout", follow_redirects=True)
+        resp = auth_client.post("/logout", follow_redirects=True)
         assert b"Login" in resp.data
 
 
@@ -644,7 +647,7 @@ class TestComments:
         })
         pid = get_project_id(client)
         tid = get_test_id(client, pid)
-        client.get("/logout")
+        client.post("/logout")
         # Register user2
         client.post("/register", data={
             "username": "user2", "password": "pass", "confirm_password": "pass",
@@ -656,7 +659,7 @@ class TestComments:
         cmt = conn.execute("SELECT id FROM test_comments LIMIT 1").fetchone()
         conn.close()
         # Log in as admin
-        client.get("/logout")
+        client.post("/logout")
         client.post("/login", data={"username": "admin", "password": "pass"})
         # Admin deletes user2's comment
         resp = client.post(f"/comments/{cmt['id']}/delete", follow_redirects=True)
@@ -675,7 +678,7 @@ class TestComments:
         cmt = conn.execute("SELECT id FROM test_comments LIMIT 1").fetchone()
         conn.close()
         # Register and log in as user2 (non-admin)
-        client.get("/logout")
+        client.post("/logout")
         client.post("/register", data={
             "username": "user2", "password": "pass", "confirm_password": "pass",
             "token": issue_invite(),
@@ -751,7 +754,7 @@ class TestUserManagement:
                                 data={"new_password": "newpass"}, follow_redirects=True)
         assert b"Password reset" in resp.data
         # Verify new password works
-        auth_client.get("/logout")
+        auth_client.post("/logout")
         resp = auth_client.post("/login", data={"username": "user2", "password": "newpass"},
                                 follow_redirects=True)
         assert b"Projects" in resp.data
@@ -1513,7 +1516,7 @@ class TestSecurity:
         client.post("/register", data={
             "username": "admin", "password": "pw", "confirm_password": "pw",
         })
-        client.get("/logout")
+        client.post("/logout")
         client.post("/register", data={
             "username": "victim", "password": "pw", "confirm_password": "pw",
             "token": issue_invite(),
@@ -1841,7 +1844,7 @@ class TestInvites:
     def test_invite_token_not_written_to_log(self, client, test_app):
         _register_admin(client)
         _, token = _create_invite_via_ui(client)
-        client.get("/logout")
+        client.post("/logout")
         client.get(f"/register?token={token}")
         log_dir = test_app.config["LOG_DIR"]
         found = False
@@ -1870,7 +1873,7 @@ class TestInvites:
     def test_register_with_valid_invite(self, client):
         _register_admin(client)
         _, token = _create_invite_via_ui(client)
-        client.get("/logout")
+        client.post("/logout")
         page = client.get(f"/register?token={token}")
         assert page.status_code == 200
         assert f'name="token" value="{token}"'.encode() in page.data
@@ -1888,9 +1891,9 @@ class TestInvites:
     def test_invite_single_use_reuse_rejected(self, client):
         _register_admin(client)
         _, token = _create_invite_via_ui(client)
-        client.get("/logout")
+        client.post("/logout")
         assert register_invited(client, "first", token=token).status_code == 302
-        client.get("/logout")
+        client.post("/logout")
         resp = client.get(f"/register?token={token}")
         assert resp.status_code == 403
         assert b"already been used" in resp.data
@@ -1900,7 +1903,7 @@ class TestInvites:
 
     def test_register_missing_token_rejected(self, client):
         _register_admin(client)
-        client.get("/logout")
+        client.post("/logout")
         resp = client.get("/register")
         assert resp.status_code == 403
         assert b"invitation only" in resp.data
@@ -1914,7 +1917,7 @@ class TestInvites:
     def test_register_invalid_token_rejected(self, client):
         _register_admin(client)
         _create_invite_via_ui(client)
-        client.get("/logout")
+        client.post("/logout")
         for bad in ("not-a-real-token", "x" * 500):
             assert client.get(f"/register?token={bad}").status_code == 403
             resp = register_invited(client, "intruder", token=bad)
@@ -1926,7 +1929,7 @@ class TestInvites:
     def test_register_expired_invite_rejected(self, client):
         _register_admin(client)
         token = issue_invite(expires_at="2000-01-01 00:00:00")
-        client.get("/logout")
+        client.post("/logout")
         resp = client.get(f"/register?token={token}")
         assert resp.status_code == 403
         assert b"expired" in resp.data
@@ -1944,7 +1947,7 @@ class TestInvites:
         row = _invite_rows()[0]
         assert row["revoked_at"] is not None and row["revoked_by"] == "admin"
         assert b"revoked" in client.get("/users").data
-        client.get("/logout")
+        client.post("/logout")
         resp = register_invited(client, "revokeduser", token=token)
         assert resp.status_code == 403
         assert b"revoked" in resp.data
@@ -1954,9 +1957,9 @@ class TestInvites:
         _register_admin(client)
         _, token = _create_invite_via_ui(client)
         invite_id = _invite_rows()[0]["id"]
-        client.get("/logout")
+        client.post("/logout")
         register_invited(client, "u", token=token)
-        client.get("/logout")
+        client.post("/logout")
         client.post("/login", data={"username": "admin", "password": "password123"})
         resp = client.post(f"/users/invites/{invite_id}/revoke", follow_redirects=True)
         assert b"already been used" in resp.data
@@ -1966,7 +1969,7 @@ class TestInvites:
     def test_failed_registration_does_not_consume_invite(self, client):
         _register_admin(client)
         token = issue_invite()
-        client.get("/logout")
+        client.post("/logout")
         resp = client.post("/register", data={
             "username": "admin", "password": "pw", "confirm_password": "pw", "token": token,
         })
@@ -1982,9 +1985,9 @@ class TestInvites:
     def test_invite_list_shows_who_used(self, client):
         _register_admin(client)
         token = issue_invite()
-        client.get("/logout")
+        client.post("/logout")
         register_invited(client, "listed", token=token)
-        client.get("/logout")
+        client.post("/logout")
         client.post("/login", data={"username": "admin", "password": "password123"})
         page = client.get("/users").data
         assert b"listed" in page
@@ -1998,7 +2001,7 @@ class TestInvites:
 
     def test_anonymous_redirected_from_invite_routes(self, client):
         _register_admin(client)
-        client.get("/logout")
+        client.post("/logout")
         resp = client.post("/users/invites", data={})
         assert resp.status_code == 302 and "/login" in resp.headers["Location"]
         assert _invite_rows() == []
@@ -2017,7 +2020,7 @@ class TestInvites:
 
     def test_login_hides_register_link_without_token(self, client):
         _register_admin(client)
-        client.get("/logout")
+        client.post("/logout")
         page = client.get("/login").data
         assert b">Register</a>" not in page
         assert b">Register</a>" not in client.get("/login?token=bogus").data
@@ -2025,7 +2028,7 @@ class TestInvites:
     def test_login_shows_register_link_with_valid_token(self, client):
         _register_admin(client)
         token = issue_invite()
-        client.get("/logout")
+        client.post("/logout")
         page = client.get(f"/login?token={token}").data
         assert b">Register</a>" in page
         assert f"/register?token={token}".encode() in page
@@ -2093,7 +2096,7 @@ class TestProxyAndSecureCookie:
         assert resp.status_code == 302
         assert "Secure" not in _session_cookie(resp)
         # and LAN HTTP login still works: the cookie is sent back and the session sticks
-        c.get("/logout")
+        c.post("/logout")
         resp = c.post("/login", data={"username": "admin", "password": "pw"},
                       base_url="http://lan-host.example:5022")
         assert resp.status_code == 302
@@ -2134,3 +2137,404 @@ class TestProxyAndSecureCookie:
         resp = c.post("/register", data={"username": "admin", "password": "pw", "confirm_password": "pw"},
                       headers={"X-Forwarded-Proto": "https"}, base_url="http://127.0.0.1:5022")
         assert "Secure" not in _session_cookie(resp)
+
+
+# ============================================================
+# 1.2.0: sections, reorder, new fields, duplicate titles,
+# archived view, delete placement, time zones, logout, headers
+# ============================================================
+
+def _rows(sql, params=()):
+    conn = flask_app.get_db()
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return rows
+
+
+def _add(client, pid, description, **extra):
+    data = {"description": description, "steps": "Step 1"}
+    data.update(extra)
+    return client.post(f"/projects/{pid}/tests", data=data)
+
+
+class TestSections:
+    def test_section_saved_on_create_and_edit(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Login works", section="Login")
+        row = _rows("SELECT * FROM tests WHERE description = 'Login works'")[0]
+        assert row["section"] == "Login"
+        auth_client.post(f"/tests/{row['id']}/update", data={
+            "description": "Login works", "steps": "Step 1", "section": "Auth"})
+        assert _rows("SELECT section FROM tests WHERE id = ?", (row["id"],))[0]["section"] == "Auth"
+
+    def test_project_groups_tests_by_section(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "A1", section="Alpha")
+        _add(auth_client, pid, "B1", section="Beta")
+        _add(auth_client, pid, "A2", section="Alpha")
+        _add(auth_client, pid, "U1")
+        html = auth_client.get(f"/projects/{pid}").data.decode()
+        headings = re.findall(r'class="section-heading">\s*([^<]*?)\s*<', html)
+        assert headings == ["Alpha", "Beta", "No section"]
+        # Alpha group lists A1 then A2 together
+        assert html.index("A1") < html.index("A2") < html.index("B1") < html.index("U1")
+
+    def test_filter_by_section(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "A1", section="Alpha")
+        _add(auth_client, pid, "B1", section="Beta")
+        _add(auth_client, pid, "U1")
+        html = auth_client.get(f"/projects/{pid}?section=Alpha").data.decode()
+        assert "A1" in html and "B1" not in html and "U1" not in html
+        html = auth_client.get(f"/projects/{pid}?section=__none__").data.decode()
+        assert "U1" in html and "A1" not in html and "B1" not in html
+        html = auth_client.get(f"/projects/{pid}?section=Nope").data.decode()
+        assert "A1" in html and "B1" in html  # unknown section falls back to all
+
+    def test_no_headings_without_sections(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Plain")
+        html = auth_client.get(f"/projects/{pid}").data.decode()
+        assert 'class="section-heading"' not in html
+
+    def test_section_copied_by_duplicate_and_clone_and_exported(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Orig", section="Alpha")
+        tid = _rows("SELECT id FROM tests WHERE description = 'Orig'")[0]["id"]
+        auth_client.post(f"/tests/{tid}/duplicate")
+        assert _rows("SELECT section FROM tests WHERE description = 'Orig (Copy)'")[0]["section"] == "Alpha"
+        auth_client.post(f"/projects/{pid}/clone")
+        clone_pid = _rows("SELECT id FROM projects ORDER BY id DESC LIMIT 1")[0]["id"]
+        assert clone_pid != pid
+        secs = [r["section"] for r in _rows("SELECT section FROM tests WHERE project_id = ?", (clone_pid,))]
+        assert secs == ["Alpha", "Alpha"]
+        csv_text = auth_client.get(f"/projects/{pid}/export?format=csv").data.decode()
+        assert "Section" in csv_text.splitlines()[0]
+        md = auth_client.get(f"/projects/{pid}/export").data.decode()
+        assert "**Section:** Alpha" in md
+
+    def test_csv_import_reads_section(self, auth_client):
+        pid = get_project_id(auth_client)
+        csv_data = "Description,Steps,Section,Expected Result,Version Tested\nImp,Do it,Imported,Works,2.0\n"
+        auth_client.post(f"/projects/{pid}/import", data={
+            "file": (io.BytesIO(csv_data.encode()), "tests.csv")},
+            content_type="multipart/form-data")
+        row = _rows("SELECT * FROM tests WHERE description = 'Imp'")[0]
+        assert (row["section"], row["expected_result"], row["version_tested"]) == ("Imported", "Works", "2.0")
+
+
+class TestReorderEndpoint:
+    def _ids(self, pid):
+        return [r["id"] for r in _rows(
+            "SELECT id FROM tests WHERE project_id = ? ORDER BY sort_order, id", (pid,))]
+
+    def test_reorder_persists_order(self, auth_client):
+        pid = get_project_id(auth_client)
+        for d in ("R1", "R2", "R3"):
+            _add(auth_client, pid, d)
+        a, b, c = self._ids(pid)
+        resp = auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": f"{c},{a},{b}"},
+                                headers={"X-Requested-With": "fetch"})
+        assert resp.status_code == 204
+        assert self._ids(pid) == [c, a, b]
+        html = auth_client.get(f"/projects/{pid}").data.decode()
+        assert html.index("R3") < html.index("R1") < html.index("R2")
+
+    def test_reorder_subset_keeps_other_tests_in_place(self, auth_client):
+        pid = get_project_id(auth_client)
+        for d in ("S1", "S2", "S3", "S4"):
+            _add(auth_client, pid, d)
+        a, b, c, d = self._ids(pid)
+        # reorder only the 1st and 3rd displayed tests (e.g. a filtered view)
+        auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": f"{c},{a}"})
+        assert self._ids(pid) == [c, b, a, d]
+
+    def test_reorder_rejects_bad_input(self, auth_client):
+        pid = get_project_id(auth_client)
+        other = auth_client.post("/projects", data={"name": "Other"})
+        other_pid = _rows("SELECT id FROM projects WHERE name = 'Other'")[0]["id"]
+        _add(auth_client, pid, "X1")
+        _add(auth_client, other_pid, "Y1")
+        a = self._ids(pid)[0]
+        y = self._ids(other_pid)[0]
+        assert auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": ""}).status_code == 400
+        assert auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": "abc"}).status_code == 400
+        assert auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": f"{a},{a}"}).status_code == 400
+        assert auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": f"{a},{y}"}).status_code == 400
+        assert self._ids(pid) == [a]
+        assert auth_client.post("/projects/9999/tests/reorder", data={"order": "1"}).status_code == 404
+
+    def test_reorder_requires_login_and_csrf(self, auth_client, test_app):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "C1")
+        a = self._ids(pid)[0]
+        test_app.config["CSRF_ENABLED"] = True
+        assert auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": str(a)}).status_code == 400
+        token = _csrf_token_from(auth_client.get(f"/projects/{pid}"))
+        resp = auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": str(a), "csrf_token": token},
+                                headers={"X-Requested-With": "fetch"})
+        assert resp.status_code == 204
+        test_app.config["CSRF_ENABLED"] = False
+        auth_client.post("/logout")
+        resp = auth_client.post(f"/projects/{pid}/tests/reorder", data={"order": str(a)})
+        assert resp.status_code == 302 and "/login" in resp.headers["Location"]
+
+    def test_move_buttons_still_present_as_fallback(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "M1")
+        html = auth_client.get(f"/projects/{pid}").data
+        assert b"Move Up" in html and b"Move Down" in html
+        assert b"drag-handle" in html and b"/static/project.js" in html
+
+
+class TestExpectedResultAndVersion:
+    def test_fields_saved_on_create_and_shown(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "EV", expected_result="Shows welcome", version_tested="1.2.0")
+        row = _rows("SELECT * FROM tests WHERE description = 'EV'")[0]
+        assert row["expected_result"] == "Shows welcome"
+        assert row["version_tested"] == "1.2.0"
+        html = auth_client.get(f"/projects/{pid}").data.decode()
+        assert "Expected Result" in html and "Version Tested" in html
+        assert "Shows welcome" in html and 'value="1.2.0"' in html
+
+    def test_fields_saved_on_edit(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "EV2")
+        tid = _rows("SELECT id FROM tests WHERE description = 'EV2'")[0]["id"]
+        auth_client.post(f"/tests/{tid}/update", data={
+            "description": "EV2", "steps": "Step 1",
+            "expected_result": "Done", "version_tested": "3.1"})
+        row = _rows("SELECT * FROM tests WHERE id = ?", (tid,))[0]
+        assert (row["expected_result"], row["version_tested"]) == ("Done", "3.1")
+
+    def test_fields_in_exports_duplicate_clone_and_search(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "EV3", expected_result="Unique expected text", version_tested="9.9")
+        tid = _rows("SELECT id FROM tests WHERE description = 'EV3'")[0]["id"]
+        csv_text = auth_client.get(f"/projects/{pid}/export?format=csv").data.decode()
+        assert "Expected Result,Version Tested" in csv_text.splitlines()[0]
+        assert "Unique expected text,9.9" in csv_text
+        md = auth_client.get(f"/projects/{pid}/export").data.decode()
+        assert "**Expected result:**" in md and "Unique expected text" in md
+        assert "**Version tested:** 9.9" in md
+        auth_client.post(f"/tests/{tid}/duplicate")
+        row = _rows("SELECT * FROM tests WHERE description = 'EV3 (Copy)'")[0]
+        assert (row["expected_result"], row["version_tested"]) == ("Unique expected text", "9.9")
+        auth_client.post(f"/projects/{pid}/clone")
+        clone_pid = _rows("SELECT id FROM projects ORDER BY id DESC LIMIT 1")[0]["id"]
+        rows = _rows("SELECT * FROM tests WHERE project_id = ?", (clone_pid,))
+        assert all(r["expected_result"] == "Unique expected text" for r in rows)
+        assert b"EV3" in auth_client.get("/search?q=Unique+expected").data
+
+    def test_migration_adds_columns_and_keeps_existing_tests(self, tmp_path):
+        db_path = str(tmp_path / "v11.db")
+        conn = sqlite3.connect(db_path)
+        conn.executescript("""
+            CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                archived INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE tests (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+                description TEXT NOT NULL, steps TEXT NOT NULL, passed INTEGER DEFAULT NULL,
+                output TEXT DEFAULT '', created_by TEXT DEFAULT '', executed_by TEXT DEFAULT '',
+                executed_at TIMESTAMP DEFAULT NULL, sort_order INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+                assigned_to TEXT DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO projects (name) VALUES ('Old');
+            INSERT INTO tests (project_id, description, steps, passed, sort_order) VALUES (1, 'Old test', 'steps', 1, 0);
+        """)
+        conn.commit()
+        conn.close()
+        init_db(db_path)
+        init_db(db_path)
+        conn = sqlite3.connect(db_path)
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(tests)").fetchall()]
+        row = conn.execute("SELECT description, passed, section, expected_result, version_tested FROM tests").fetchone()
+        conn.close()
+        for col in ("section", "expected_result", "version_tested"):
+            assert col in cols
+        assert row == ("Old test", 1, "", "", "")
+
+
+class TestDuplicateTitleWarning:
+    def test_create_duplicate_title_warns_and_does_not_save(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Same title")
+        resp = _add(auth_client, pid, "same TITLE", steps="kept steps")
+        assert resp.status_code == 409
+        assert b"already exists in this project" in resp.data
+        assert b'name="confirm_duplicate"' in resp.data
+        assert b"kept steps" in resp.data
+        assert len(_rows("SELECT id FROM tests WHERE project_id = ?", (pid,))) == 1
+
+    def test_create_duplicate_title_override(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Same title")
+        resp = _add(auth_client, pid, "Same title", confirm_duplicate="1")
+        assert resp.status_code == 302
+        assert len(_rows("SELECT id FROM tests WHERE project_id = ?", (pid,))) == 2
+
+    def test_same_title_in_other_project_is_fine(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Shared")
+        auth_client.post("/projects", data={"name": "Second"})
+        pid2 = _rows("SELECT id FROM projects WHERE name = 'Second'")[0]["id"]
+        assert _add(auth_client, pid2, "Shared").status_code == 302
+
+    def test_edit_duplicate_title_warns_then_override(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "First")
+        _add(auth_client, pid, "Second")
+        tid = _rows("SELECT id FROM tests WHERE description = 'Second'")[0]["id"]
+        resp = auth_client.post(f"/tests/{tid}/update", data={
+            "description": "First", "steps": "edited steps", "notes": "edited note"})
+        assert resp.status_code == 409
+        assert b"already titled" in resp.data
+        assert b"edited steps" in resp.data and b"edited note" in resp.data
+        assert _rows("SELECT description FROM tests WHERE id = ?", (tid,))[0][0] == "Second"
+        resp = auth_client.post(f"/tests/{tid}/update", data={
+            "description": "First", "steps": "edited steps", "confirm_duplicate": "1"})
+        assert resp.status_code == 302
+        assert _rows("SELECT description FROM tests WHERE id = ?", (tid,))[0][0] == "First"
+
+    def test_edit_keeping_own_title_does_not_warn(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Keep")
+        tid = _rows("SELECT id FROM tests WHERE description = 'Keep'")[0]["id"]
+        resp = auth_client.post(f"/tests/{tid}/update", data={"description": "Keep", "steps": "changed"})
+        assert resp.status_code == 302
+
+
+class TestArchivedView:
+    def test_home_shows_archived_link_with_count(self, auth_client):
+        pid = get_project_id(auth_client)
+        home = auth_client.get("/").data.decode()
+        assert 'id="archived-link"' in home and "Archived projects (0)" in home
+        auth_client.post(f"/projects/{pid}/archive")
+        home = auth_client.get("/").data.decode()
+        assert "Archived projects (1)" in home
+        assert "Test Project" not in home
+
+    def test_archived_page_lists_archived_projects(self, auth_client):
+        pid = get_project_id(auth_client)
+        auth_client.post(f"/projects/{pid}/archive")
+        page = auth_client.get("/archived")
+        assert page.status_code == 200
+        assert b"Test Project" in page.data and b"Unarchive" in page.data
+        assert b"Back to projects" in page.data
+
+    def test_unarchive_from_archived_page_returns_there(self, auth_client):
+        pid = get_project_id(auth_client)
+        auth_client.post(f"/projects/{pid}/archive")
+        resp = auth_client.post(f"/projects/{pid}/archive", data={"return_to": "archived"})
+        assert resp.headers["Location"].endswith("/archived")
+        assert _rows("SELECT archived FROM projects WHERE id = ?", (pid,))[0][0] == 0
+
+    def test_archived_requires_login(self, client):
+        resp = client.get("/archived")
+        assert resp.status_code == 302 and "/login" in resp.headers["Location"]
+
+
+class TestDeletePlacement:
+    def test_delete_is_separated_from_rename_and_clone(self, auth_client):
+        get_project_id(auth_client)
+        html = auth_client.get("/").data.decode()
+        card = html[html.index('<div class="test-header">'):]
+        group_end = card.index("danger-zone")
+        actions = card[:group_end]
+        assert "Rename" in actions and "Clone" in actions
+        assert "delete_project" not in actions and "/delete" not in actions
+        assert "Delete project" in card[group_end:]
+        assert 'data-confirm="Delete this project and all its tests?"' in card[group_end:]
+
+
+class TestTimezones:
+    def test_localtime_converts_utc_to_chicago(self, monkeypatch):
+        from testmgr.timefmt import localtime
+        monkeypatch.delenv("DISPLAY_TIMEZONE", raising=False)
+        assert localtime("2026-12-17 14:30:00") == "2026-12-17 08:30 CST"
+        assert localtime("2026-07-01 14:30:00") == "2026-07-01 09:30 CDT"
+        assert localtime("") == "" and localtime(None) == ""
+
+    def test_display_timezone_override_and_bad_value(self, monkeypatch):
+        from testmgr.timefmt import localtime
+        monkeypatch.setenv("DISPLAY_TIMEZONE", "UTC")
+        assert localtime("2026-12-17 14:30:00") == "2026-12-17 14:30 UTC"
+        monkeypatch.setenv("DISPLAY_TIMEZONE", "Not/AZone")
+        assert localtime("2026-12-17 14:30:00") == "2026-12-17 14:30 UTC"
+
+    def test_pages_show_zone_label(self, auth_client, monkeypatch):
+        monkeypatch.setenv("DISPLAY_TIMEZONE", "America/Chicago")
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "TZ")
+        tid = _rows("SELECT id FROM tests WHERE description = 'TZ'")[0]["id"]
+        auth_client.post(f"/tests/{tid}/update", data={"description": "TZ", "steps": "Step 1", "passed": "1"})
+        conn = flask_app.get_db()
+        conn.execute("UPDATE tests SET executed_at = '2026-12-17 14:30:00' WHERE id = ?", (tid,))
+        conn.execute("UPDATE test_history SET changed_at = '2026-12-17 14:30:00'")
+        conn.commit()
+        conn.close()
+        html = auth_client.get(f"/projects/{pid}").data.decode()
+        assert "2026-12-17 08:30 CST" in html
+        assert "2026-12-17 14:30:00" not in html
+        dash = auth_client.get("/dashboard").data.decode()
+        assert "2026-12-17 08:30 CST" in dash
+        users = auth_client.get("/users").data.decode()
+        assert "Created (CST)" in users or "Created (CDT)" in users or "(CST)" in users or "(CDT)" in users
+
+
+class TestLogoutPostAndHeaders:
+    def test_get_logout_not_allowed(self, auth_client):
+        assert auth_client.get("/logout").status_code == 405
+        # still logged in
+        assert auth_client.get("/").status_code == 200
+
+    def test_post_logout_logs_out(self, auth_client):
+        resp = auth_client.post("/logout")
+        assert resp.status_code == 302 and "/login" in resp.headers["Location"]
+        assert auth_client.get("/").status_code == 302
+
+    def test_post_logout_requires_csrf(self, auth_client, test_app):
+        test_app.config["CSRF_ENABLED"] = True
+        assert auth_client.post("/logout").status_code == 400
+        token = _csrf_token_from(auth_client.get("/"))
+        resp = auth_client.post("/logout", data={"csrf_token": token})
+        assert resp.status_code == 302
+
+    def test_header_logout_is_post_form(self, auth_client):
+        html = auth_client.get("/").data.decode()
+        assert 'action="/logout"' in html
+        assert 'href="/logout"' not in html
+
+    def test_security_headers_on_pages(self, auth_client):
+        pid = get_project_id(auth_client)
+        for path in ("/", "/archived", "/dashboard", "/search", "/users", f"/projects/{pid}"):
+            resp = auth_client.get(path)
+            assert resp.status_code == 200, path
+            assert resp.headers["X-Frame-Options"] == "DENY", path
+            assert resp.headers["X-Content-Type-Options"] == "nosniff", path
+            assert resp.headers["Referrer-Policy"] == "same-origin", path
+            csp = resp.headers["Content-Security-Policy"]
+            assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("style-src")[0], path
+            assert "frame-ancestors 'none'" in csp, path
+
+    def test_security_headers_on_login_page(self, client):
+        resp = client.get("/login")
+        assert resp.headers["X-Frame-Options"] == "DENY"
+        assert "Content-Security-Policy" in resp.headers
+
+    def test_no_inline_scripts_or_handlers_in_pages(self, auth_client):
+        pid = get_project_id(auth_client)
+        _add(auth_client, pid, "Inline check")
+        auth_client.post(f"/projects/{pid}/archive")
+        pages = ["/", "/archived", "/dashboard", "/search", "/users", f"/projects/{pid}", "/login", "/register"]
+        for path in pages:
+            html = auth_client.get(path).data.decode()
+            assert not re.search(r"\son(click|change|submit|load|input)=\s*[\"']", html), path
+            for m in re.finditer(r"<script([^>]*)>(.*?)</script>", html, re.S):
+                assert "src=" in m.group(1), path
+                assert m.group(2).strip() == "", path
+
+    def test_static_js_served(self, client):
+        for name in ("app.js", "project.js"):
+            resp = client.get(f"/static/{name}")
+            assert resp.status_code == 200
+            assert b"use strict" in resp.data
