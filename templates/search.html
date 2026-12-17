@@ -32,7 +32,7 @@
         <h3 style="font-size: 1rem; margin-bottom: 4px;">{{ test['description'] }}</h3>
         <div class="meta">
             {% if test['created_by'] %}<span>Created by: <strong>{{ test['created_by'] }}</strong></span>{% endif %}
-            {% if test['executed_by'] %}<span>Executed by: <strong>{{ test['executed_by'] }}</strong>{% if test['executed_at'] %} on {{ test['executed_at'] }}{% endif %}</span>{% endif %}
+            {% if test['executed_by'] %}<span>Executed by: <strong>{{ test['executed_by'] }}</strong>{% if test['executed_at'] %} on {{ test['executed_at']|localtime }}{% endif %}</span>{% endif %}
         </div>
         {% if test['steps'] %}
             <div style="font-size: 0.9rem; color: #4b5563; margin-top: 8px; white-space: pre-wrap;">{{ test['steps'][:300] }}{% if test['steps']|length > 300 %}...{% endif %}</div>

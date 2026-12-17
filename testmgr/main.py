@@ -24,8 +24,23 @@ def index():
     conn = get_db()
     order = "ORDER BY p.created_at DESC, p.id DESC"
     projects = conn.execute(_PROJECT_STATS_SQL + order, (0,)).fetchall()
-    archived_projects = conn.execute(_PROJECT_STATS_SQL + order, (1,)).fetchall()
-    return render_template("index.html", projects=projects, archived_projects=archived_projects)
+    archived_count = conn.execute(
+        "SELECT COUNT(*) FROM projects WHERE archived = 1"
+    ).fetchone()[0]
+    return render_template("index.html", projects=projects, archived_projects=[],
+                           archived_count=archived_count, show_archived=False)
+
+
+@bp.route("/archived")
+@login_required
+def archived():
+    """Archived projects, on their own page linked from the home page."""
+    conn = get_db()
+    archived_projects = conn.execute(
+        _PROJECT_STATS_SQL + "ORDER BY p.created_at DESC, p.id DESC", (1,)
+    ).fetchall()
+    return render_template("index.html", projects=[], archived_projects=archived_projects,
+                           archived_count=len(archived_projects), show_archived=True)
 
 
 @bp.route("/dashboard")
@@ -65,7 +80,8 @@ def search():
             "SELECT t.*, p.name AS project_name FROM tests t "
             "JOIN projects p ON t.project_id = p.id "
             "WHERE t.description LIKE ? OR t.steps LIKE ? OR t.output LIKE ? OR t.notes LIKE ? "
+            "OR t.expected_result LIKE ? OR t.section LIKE ? OR t.version_tested LIKE ? "
             "ORDER BY p.name, t.sort_order",
-            (like, like, like, like),
+            (like, like, like, like, like, like, like),
         ).fetchall()
     return render_template("search.html", q=q, results=results)
