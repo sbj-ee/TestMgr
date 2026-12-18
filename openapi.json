@@ -3,7 +3,7 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Test Repository API",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "description": "JSON API for Test Repository projects and tests. Authenticate with 'Authorization: Bearer <token>' using a token created on the API Tokens page, or with the browser session (same-origin; writes then need X-CSRF-Token). Timestamps are UTC. Errors are JSON: {\"error\": {\"code\": ..., \"message\": ..., \"details\": ...}}."
   },
   "servers": [

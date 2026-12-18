@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 - 2026-12-18
+
+### Added
+- Favicon: a white clipboard with a green check mark on an indigo rounded square, so browser tabs are easy to tell apart. `static/favicon.svg`, a `static/favicon.ico` with 16x16 and 32x32 images, and a 180x180 `static/apple-touch-icon.png` are linked from every page and from `/api/docs`. `GET /favicon.ico` serves the icon directly, without signing in, so browsers that request it at the root path no longer get a 404. All icons are same-origin static files, which the strict Content-Security-Policy allows.
+
 ## 1.4.0 - 2026-12-18
 
 ### Added

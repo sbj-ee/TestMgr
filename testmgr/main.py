@@ -1,5 +1,5 @@
 """Top-level pages: project index, dashboard and global search."""
-from flask import Blueprint, render_template, request
+from flask import Blueprint, current_app, render_template, request, send_from_directory
 
 from .auth import login_required
 from .db import get_db
@@ -16,6 +16,16 @@ _PROJECT_STATS_SQL = (
     "FROM projects p LEFT JOIN tests t ON t.project_id = p.id "
     "WHERE p.archived = ? GROUP BY p.id "
 )
+
+
+@bp.route("/favicon.ico")
+def favicon():
+    """Serve the favicon at the root path browsers request by default (public)."""
+    response = send_from_directory(
+        current_app.static_folder, "favicon.ico", mimetype="image/vnd.microsoft.icon"
+    )
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
 
 
 @bp.route("/")
