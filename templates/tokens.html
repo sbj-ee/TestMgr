@@ -2,7 +2,7 @@
 {% block title %}API Tokens - Test Repository{% endblock %}
 {% block content %}
 <h2>API Tokens</h2>
-<p style="font-size: 0.9rem; color: var(--muted);">Use a token to call the <a href="{{ url_for('api.openapi_spec') }}">JSON API</a> with <code>Authorization: Bearer &lt;token&gt;</code>. A read-only token can only read. Times are shown in {{ timezone_label() }}.</p>
+<p style="font-size: 0.9rem; color: var(--muted);">Use a token to call the <a href="{{ url_for('api.api_docs') }}">JSON API</a> (<a href="{{ url_for('api.openapi_spec') }}">OpenAPI spec</a>) with <code>Authorization: Bearer &lt;token&gt;</code>. A read-only token can only read. Times are shown in {{ timezone_label() }}.</p>
 
 {% if new_token %}
 <div class="card" id="new-token">

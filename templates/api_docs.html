@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>API Docs - Test Repository</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='api_docs.css') }}">
+</head>
+<body data-spec-url="{{ url_for('api.openapi_spec') }}" data-signed-in="{{ 'yes' if g.user else 'no' }}">
+    <header class="top">
+        <div>
+            <h1>Test Repository API</h1>
+            <div class="sub" id="spec-info">Loading <a href="{{ url_for('api.openapi_spec') }}">OpenAPI document</a>&hellip;</div>
+        </div>
+        <nav>
+            <a href="{{ url_for('api.openapi_spec') }}">openapi.json</a>
+            {% if g.user %}
+                <a href="{{ url_for('tokens.token_page') }}">API Tokens</a>
+                <a href="{{ url_for('main.index') }}">Back to app</a>
+            {% else %}
+                <a href="{{ url_for('auth.login') }}">Sign in</a>
+            {% endif %}
+        </nav>
+    </header>
+
+    <section class="auth card">
+        <h2>Authentication for "Try it"</h2>
+        <p class="muted">Requests are sent from this browser to this server only. A Bearer token is kept in this page's memory and is never stored. Leave the token empty to use your browser session{% if g.user %} (you are signed in; writes then send the session CSRF token automatically){% else %} (sign in first to use it){% endif %}.</p>
+        <label for="token">Bearer token</label>
+        <form class="row" id="token-form" autocomplete="off">
+            <input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="Paste an API token (optional)">
+            <button type="button" id="clear-token" class="secondary">Clear</button>
+        </form>
+    </section>
+
+    <main id="ops"><p class="muted">Loading&hellip;</p></main>
+    <noscript><p>This page needs JavaScript to render the API reference.</p></noscript>
+    <script src="{{ url_for('static', filename='api_docs.js') }}"></script>
+</body>
+</html>

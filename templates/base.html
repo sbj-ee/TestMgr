@@ -221,6 +221,7 @@
                         <a href="{{ url_for('users.user_list') }}">Manage Users</a>
                     {% endif %}
                     <a href="{{ url_for('tokens.token_page') }}">API Tokens</a>
+                    <a href="{{ url_for('api.api_docs') }}">API Docs</a>
                     <span class="header-user">{{ g.user['username'] }}</span>
                     <form method="POST" action="{{ url_for('auth.logout') }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="link-button">Logout</button>

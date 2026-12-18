@@ -107,10 +107,11 @@ testmgr/
   api.py                # JSON API under /api
   apitokens.py          # API token generation, hashing and lookup
   tokens.py             # API Tokens page: create, list, revoke
-openapi.json            # OpenAPI 3.0 description of the JSON API
+openapi.json            # OpenAPI 3.1 description of the JSON API
 test_app.py             # Pytest test suite
 test_api.py             # Pytest tests for the JSON API, tokens, numbering and migrations
 test_version.py         # Pytest tests for the version display
+test_openapi_docs.py    # Pytest tests for the OpenAPI 3.1 document, version sync, route coverage and /api/docs
 docs/screenshots/       # Screenshots used in this README
 requirements.txt        # Python dependencies
 templates/
@@ -143,7 +144,7 @@ tests.db                # SQLite database (auto-created)
 
 ## JSON API
 
-Version 1.3.0 adds a JSON API under `/api`. The OpenAPI 3.0 description is in `openapi.json` and is served at `/api/openapi.json`.
+Version 1.3.0 adds a JSON API under `/api`. The OpenAPI 3.1 description is in `openapi.json` and is served at `/api/openapi.json`; its `info.version` always matches the app version. Since 1.4.0, `/api/docs` is an interactive API reference: it lists every endpoint with its parameters and schemas, and "Try it" sends requests using a pasted API token or your signed-in browser session. It is self-contained (no external CDN) and linked from the header and the API Tokens page.
 
 ![API Tokens page with full-access and read-only tokens](docs/screenshots/tokens.png)
 
