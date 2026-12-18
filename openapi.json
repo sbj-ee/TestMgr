@@ -1,8 +1,9 @@
 {
-  "openapi": "3.0.3",
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Test Repository API",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "description": "JSON API for Test Repository projects and tests. Authenticate with 'Authorization: Bearer <token>' using a token created on the API Tokens page, or with the browser session (same-origin; writes then need X-CSRF-Token). Timestamps are UTC. Errors are JSON: {\"error\": {\"code\": ..., \"message\": ..., \"details\": ...}}."
   },
   "servers": [
@@ -50,7 +51,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Returns the API name and links to the OpenAPI document and the interactive API docs."
       }
     },
     "/api/openapi.json": {
@@ -63,11 +65,34 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "OpenAPI 3.0 document",
+            "description": "OpenAPI 3.1 document. info.version is the running app version.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/docs": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Interactive API docs",
+        "operationId": "apiDocs",
+        "description": "Self-contained HTML page that loads /api/openapi.json and lets you browse and try the API. No login needed to view the page; requests you send from it use your API token or browser session.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "HTML docs page",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1129,6 +1154,14 @@
           },
           "openapi": {
             "type": "string"
+          },
+          "docs": {
+            "type": "string",
+            "description": "Path of the interactive API docs"
+          },
+          "version": {
+            "type": "string",
+            "description": "Running app version"
           }
         }
       },

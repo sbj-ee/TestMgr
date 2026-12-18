@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 - 2026-12-18
+
+### Added
+- Interactive API docs at `/api/docs`: a self-contained page (no external CDN, works offline and under the strict Content-Security-Policy) that loads `/api/openapi.json` and shows every endpoint grouped by tag, with parameters, request and response schemas, and example bodies. "Try it" sends requests from the browser using a pasted Bearer token (kept only in the page's memory) or the signed-in browser session (writes then send the session CSRF token automatically). Linked from the header ("API Docs"), the API Tokens page, and the `/api` index.
+- Tests that keep the OpenAPI document in sync: `info.version` must match the `VERSION` file, every `/api` route and method must be documented (and every documented operation must exist), and the document must be valid OpenAPI 3.1.
+
+### Changed
+- `openapi.json` upgraded from OpenAPI 3.0.3 to 3.1.0 (the schemas already used 3.1-style `type: ["string", "null"]`, which was not valid in 3.0). `/api/openapi.json` now sets `info.version` from the `VERSION` file when serving, so it always reports the running app version. The `/api` index also returns `docs` and `version`.
+
 ## 1.3.2 - 2026-12-17
 
 ### Changed

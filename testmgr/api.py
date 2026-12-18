@@ -12,7 +12,7 @@ from functools import wraps
 import json
 import os
 
-from flask import Blueprint, current_app, g, jsonify, request, send_file
+from flask import Blueprint, current_app, g, jsonify, request, render_template
 
 from .db import STATUS_LABELS, allocate_test_number, get_db
 
@@ -179,17 +179,34 @@ def _now():
 
 # ---------------------------------------------------------------- spec / index
 
+def load_spec():
+    """The OpenAPI document with info.version set to the running app version (VERSION file)."""
+    with open(SPEC_PATH, encoding="utf-8") as f:
+        spec = json.load(f)
+    spec.setdefault("info", {})["version"] = current_app.config.get("APP_VERSION") or spec["info"].get("version", "")
+    return spec
+
+
 @bp.route("/api/openapi.json")
 def openapi_spec():
-    """The OpenAPI spec (public, same file as openapi.json in the repository)."""
-    resp = send_file(SPEC_PATH, mimetype="application/json", max_age=0)
+    """The OpenAPI spec (public; openapi.json from the repository, with info.version from VERSION)."""
+    body = json.dumps(load_spec(), indent=2, ensure_ascii=False) + "\n"
+    resp = current_app.response_class(body, mimetype="application/json")
+    resp.headers["Cache-Control"] = "no-cache"
     return resp
+
+
+@bp.route("/api/docs")
+def api_docs():
+    """Self-contained interactive API docs (public). Scripts and styles are same-origin files."""
+    return render_template("api_docs.html")
 
 
 @bp.route("/api")
 @bp.route("/api/")
 def api_index():
-    return jsonify({"name": "Test Repository API", "openapi": "/api/openapi.json"})
+    return jsonify({"name": "Test Repository API", "openapi": "/api/openapi.json",
+                    "docs": "/api/docs", "version": current_app.config.get("APP_VERSION", "")})
 
 
 # ---------------------------------------------------------------- projects
